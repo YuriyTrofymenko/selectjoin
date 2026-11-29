@@ -1,0 +1,101 @@
+# Layered modeling example
+
+```sh
+selectjoin layers
+selectjoin list --layer staging
+selectjoin check
+selectjoin compile mart_customer_revenue
+selectjoin deps mart_customer_revenue --upstream
+selectjoin compile --layer marts --output target/marts
+selectjoin checks --layer staging
+selectjoin compile-checks --layer staging --output target/checks
+selectjoin new order_flags --layer enrich --from stg_orders --grain order_id
+```
+
+Sources declare example physical table names; no tables or data are needed to compile.
+
+| Layer | Folder | Prefix | Use case |
+| --- | --- | --- | --- |
+| staging | models/staging | stg_ | Rename, cast, clean, deduplicate |
+| enrich | models/intermediate/enrich | int_ | Attributes from one table |
+| combine | models/intermediate/combine | int_ | Join or union tables |
+| features | models/intermediate/features | int_ | Attributes from combined inputs |
+| marts | models/marts | mart_ | Outputs for end users, including aggregates |
+
+These are optional categories, with no mandatory dependency sequence.
+The example combines current and archived orders, enriches the combined table,
+joins customers, calculates a loyalty feature, and aggregates customer revenue.
+Names used in source()/ref() are filenames, e.g. stg_orders; layer folders are omitted.
+
+`grain="order_id"` describes what one row represents. It does not verify uniqueness
+against a database. Joins may multiply rows; choose keys and grains deliberately.
+`latest_per_key` requires explicit output columns and explicit ordering; include
+tie breakers when different records can share the same timestamp.
+
+The staging models use `select(...).from_(...)`, direct column expressions, named
+`.cte()` steps, and `latest_per_key(...)` for deduplication. The intermediate
+models retain the compatible Query/Relation API for now. Use `.select()` for
+renaming and casts, `.apply(latest_per_key, ...)` for deduplication,
+`.derive(**attributes)` for added columns, `.join()`/`.union()` for combinations,
+and `.aggregate(by=..., **metrics)` for grouped outputs. `derive` and `aggregate`
+operate on unqualified output column names. Separate derive calls can depend on
+attributes from previous calls. Attributes in one call share the same input.
+
+Reusable Python functions live in components/ and are imported into models.
+For example, `components/orders.py` defines an expression helper
+`normalize_status(status)` and a query helper `clean_orders(orders)`.
+Both current and archived staging models import the same cleaning recipe:
+
+```python
+from selectjoin import model, source
+from ...components.orders import clean_orders
+
+
+@model(grain="order_id", materialization="view")
+def build():
+    return clean_orders(source("orders"))
+```
+
+Edit that component and recompile to change both models. A source definition uses
+`@source`, `build()`, and `table("raw.orders", schema=...)`. Ordinary models do not
+need a context argument; `build(run)` or the older `build(ctx)` can request one.
+Use `orders.c["alias"]` for columns whose names collide with Table methods.
+
+The package also supplies selectjoin.components.latest_per_key.
+
+Layer-wide policies live in `checks.py`. Its `build(project)` function loops over
+`project.models(layer="staging")` and yields freshness checks. Change the column,
+threshold, or exceptions in ordinary Python; new models are picked up on reload.
+The example excludes the historical archive from the 24-hour policy.
+
+`compile-checks` generates standalone failure queries with their upstream models.
+Freshness compares the newest non-null timestamp to the database current time;
+empty/all-null inputs also produce a failure row. It does not check every row's
+age. Zero rows mean the rule passed **when the query is eventually run**.
+No SQL is executed here. `selectjoin check` validates and compiles definitions,
+and cannot report whether the actual data is fresh.
+
+Add or customize a category in selectjoin.toml:
+
+```toml
+[layers.snapshots]
+path = "intermediate/snapshots"
+prefix = "int_"
+description = "Historical object snapshots"
+```
+
+Then use `selectjoin new customer_history --layer snapshots --from stg_customers`.
+The scaffold is a starting query; edit its Python file to add your business logic.
+Existing unlayered models and native SQLGlot builders continue to work.
+
+To watch model and component edits:
+
+```sh
+selectjoin watch stg_orders
+selectjoin compile stg_orders --local
+selectjoin inspect stg_orders --json
+```
+
+SQL-like clauses describe one SQL block. Use a named `.cte("step")` when a later
+filter must see the output of an earlier limit, calculation, or window function.
+The generated SQL uses CTEs; no queries are executed.

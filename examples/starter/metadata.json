@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "dialect": "duckdb",
+  "catalogs": [],
+  "schemas": [{"catalog": null, "name": "raw"}],
+  "tables": [{
+    "name": "orders",
+    "schema": "raw",
+    "catalog": null,
+    "kind": "BASE TABLE",
+    "columns": [
+      {"name": "order_id", "data_type": "BIGINT", "nullable": null, "position": 1},
+      {"name": "customer_id", "data_type": "BIGINT", "nullable": null, "position": 2},
+      {"name": "status", "data_type": "VARCHAR", "nullable": null, "position": 3},
+      {"name": "amount", "data_type": "DECIMAL(18, 2)", "nullable": null, "position": 4},
+      {"name": "ordered_at", "data_type": "TIMESTAMP", "nullable": null, "position": 5}
+    ]
+  }]
+}

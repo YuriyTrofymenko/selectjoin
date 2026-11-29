@@ -1,0 +1,574 @@
+"""CLI for local project authoring, inspection, and SQL generation."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from sqlglot import ErrorLevel, parse_one
+
+from .api import SelectJoinError
+from .project import Project
+from .starter import init_project
+
+
+def parser() -> argparse.ArgumentParser:
+    cli = argparse.ArgumentParser(
+        prog="selectjoin", description="Build SQL models in Python. Generate SQL locally."
+    )
+    cli.add_argument("--version", action="version", version="selectjoin 0.1.0")
+    cli.add_argument("--debug", action="store_true", help="Show Python tracebacks for errors")
+    commands = cli.add_subparsers(dest="command", required=True)
+    init = commands.add_parser("init", help="Create a runnable example project")
+    init.add_argument("path", nargs="?", default=".")
+    init.add_argument(
+        "--template",
+        choices=("minimal", "layers", "shop", "incremental"),
+        default="minimal",
+        help="Starter to create (default: minimal)",
+    )
+    init.add_argument(
+        "--include-staging",
+        action="store_true",
+        help="Add a reusable status-cleaning component and staging model to the minimal starter",
+    )
+
+    listing = commands.add_parser("list", help="List models and sources")
+    listing.add_argument("--json", action="store_true")
+    listing.add_argument("--layer", help="Show only models in this layer (or source)")
+    layers = commands.add_parser("layers", help="List configured use cases and model counts")
+    layers.add_argument("--json", action="store_true")
+    new = commands.add_parser("new", help="Create a model file for a layer")
+    new.add_argument("name")
+    new.add_argument("--layer", required=True)
+    new.add_argument("--from", dest="upstream", required=True, help="Starting source or model")
+    new.add_argument(
+        "--grain", action="append", default=[], help="Row key; repeat for composite keys"
+    )
+    check = commands.add_parser("check", help="Validate the project and compile every unit")
+    check.add_argument("--json", action="store_true", help="Print the result or error as JSON")
+    export = commands.add_parser("export", help="Write the project in another tool's format")
+    export.add_argument("format", choices=("dbt", "lookml", "airflow"))
+    export.add_argument(
+        "--output", type=Path, required=True, help="dbt project, Looker project, or dags folder"
+    )
+    export.add_argument("--layer", default="marts", help="lookml: layer to export (default: marts)")
+    export.add_argument("--all", action="store_true", help="lookml: export every model")
+    export.add_argument("--schema", help="lookml, airflow: schema the tables are built in")
+    export.add_argument("--dag-id", default="selectjoin", help="airflow: DAG id")
+    export.add_argument("--conn-id", default="warehouse", help="airflow: connection id")
+    export.add_argument("--schedule", help="airflow: cron expression or preset (default: none)")
+    export.add_argument("--dialect", help="Override the output SQL dialect")
+    export.add_argument("--force", action="store_true", help="Replace previously exported files")
+    export.add_argument(
+        "--project", type=Path, help="Project directory (default: discover above cwd)"
+    )
+    diff = commands.add_parser(
+        "diff", help="Report breaking changes since a git ref or a saved contract"
+    )
+    diff.add_argument("--against", required=True, help="Git ref (main, HEAD~1) or contract file")
+    diff.add_argument("--json", action="store_true")
+    contract = commands.add_parser("contract", help="Print the shape of every unit as JSON")
+    contract.add_argument("--output", type=Path, help="Save to a file instead of printing")
+    contract.add_argument("--force", action="store_true", help="Replace an existing file")
+    skills = commands.add_parser("skills", help="List or install step-by-step agent skills")
+    skills.add_argument("--write", action="store_true", help="Save them into the project")
+    skills.add_argument(
+        "--dir", type=Path, default=Path(".claude/skills"), help="Folder inside the project"
+    )
+    skills.add_argument("--force", action="store_true", help="Replace existing skill files")
+    skills.add_argument("--json", action="store_true")
+    skills.add_argument(
+        "--project", type=Path, help="Project directory (default: discover above cwd)"
+    )
+    agents = commands.add_parser("agents", help="Print a guide for coding agents")
+    agents.add_argument("--write", action="store_true", help="Save it as AGENTS.md in the project")
+    agents.add_argument("--force", action="store_true", help="Replace an existing AGENTS.md")
+    agents.add_argument(
+        "--project", type=Path, help="Project directory (default: discover above cwd)"
+    )
+
+    compile_ = commands.add_parser("compile", help="Compile a model or source into SQL")
+    compile_.add_argument("name", nargs="?")
+    compile_.add_argument("--all", action="store_true", help="Compile all sources and models")
+    compile_.add_argument("--layer", help="Compile every model in one layer")
+    compile_.add_argument("--dialect", help="Override the output SQL dialect")
+    compile_.add_argument("--output", type=Path, help="SQL file, or directory when using --all")
+    compile_.add_argument("--force", action="store_true", help="Replace existing output SQL files")
+    compile_.add_argument("--local", action="store_true", help="Show only this model's query")
+    compile_.add_argument(
+        "--readable",
+        action="store_true",
+        default=True,
+        help="Use logical model names for CTEs (default)",
+    )
+    compile_.add_argument(
+        "--materialize", action="store_true", help="Generate CREATE VIEW/TABLE SQL"
+    )
+
+    inspect_ = commands.add_parser("inspect", help="Show model columns, grain, and materialization")
+    inspect_.add_argument("name")
+    inspect_.add_argument("--json", action="store_true")
+    lineage = commands.add_parser("lineage", help="Export model and column lineage as JSON")
+    lineage.add_argument("name", nargs="?")
+    lineage.add_argument("--column")
+    lineage.add_argument("--depth", type=int, help="Show this many dependency hops")
+    lineage.add_argument("--direction", choices=("both", "upstream", "downstream"), default="both")
+    lineage.add_argument("--limit", type=int, default=100, help="Maximum nodes in a focused graph")
+    serve = commands.add_parser("serve", help="Serve the local lineage explorer")
+    serve.add_argument("--port", type=int, default=8765)
+    watch = commands.add_parser("watch", help="Recompile a model after Python/config edits")
+    watch.add_argument("name")
+    watch.add_argument("--interval", type=float, default=0.5)
+    watch.add_argument("--once", action="store_true", help="Compile once and exit")
+    watch.add_argument("--output", type=Path)
+    watch.add_argument("--force", action="store_true")
+    types = commands.add_parser(
+        "types", help="Generate typed model factories for editor completion"
+    )
+    types.add_argument("--output", type=Path, required=True)
+    types.add_argument("--force", action="store_true")
+
+    checks = commands.add_parser("checks", help="List data checks defined in checks.py")
+    checks.add_argument("--layer", help="Show checks for models in this layer")
+    checks.add_argument("--json", action="store_true")
+    compile_checks = commands.add_parser(
+        "compile-checks", help="Generate data check SQL; never run it"
+    )
+    compile_checks.add_argument("name", nargs="?")
+    compile_checks.add_argument("--all", action="store_true")
+    compile_checks.add_argument("--layer", help="Compile checks for models in this layer")
+    compile_checks.add_argument("--dialect", help="Override the output SQL dialect")
+    compile_checks.add_argument(
+        "--output", type=Path, help="SQL file, or directory for --all/--layer"
+    )
+    compile_checks.add_argument("--force", action="store_true")
+
+    deps = commands.add_parser("deps", help="List upstream and downstream dependencies")
+    deps.add_argument("name")
+    deps.add_argument("--upstream", action="store_true")
+    deps.add_argument("--downstream", action="store_true")
+    deps.add_argument("--direct", action="store_true", help="Only immediate neighbors")
+    deps.add_argument("--json", action="store_true")
+    for command in (
+        listing,
+        layers,
+        new,
+        commands.choices["check"],
+        diff,
+        contract,
+        compile_,
+        deps,
+        checks,
+        compile_checks,
+        inspect_,
+        lineage,
+        serve,
+        watch,
+        types,
+    ):
+        command.add_argument(
+            "--project", type=Path, help="Project directory (default: discover above cwd)"
+        )
+        command.add_argument("--as-of", help="Anchor date windows to an ISO date/timestamp")
+        command.add_argument(
+            "--full-refresh",
+            action="store_true",
+            help="Compile full history; incremental materialization creates a table",
+        )
+    return cli
+
+
+def discover() -> Path:
+    cwd = Path.cwd()
+    for directory in (cwd, *cwd.parents):
+        if (directory / "selectjoin.toml").is_file():
+            return directory
+    return cwd
+
+
+def _write_sql(outputs: dict[Path, str], *, force: bool):
+    for path in outputs:
+        if path.suffix != ".sql":
+            raise SelectJoinError(f"Output files must end in .sql: {path}")
+        if path.exists() and not force:
+            raise SelectJoinError(f"Output already exists: {path}. Use --force to regenerate it.")
+        if path.exists() and not path.is_file():
+            raise SelectJoinError(f"Output is not a file: {path}")
+    for path, sql in outputs.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(sql, encoding="utf-8")
+        print(f"Wrote {path}", file=sys.stderr)
+
+
+def run(args):
+    if args.command == "init":
+        root = init_project(args.path, template=args.template, include_staging=args.include_staging)
+        print(f"Created project: {root}")
+        example = {
+            "minimal": "stg_orders" if args.include_staging else "orders",
+            "layers": "mart_customer_revenue",
+            "shop": "customer_revenue",
+            "incremental": "stg_events",
+        }[args.template]
+        print(f"Try: selectjoin compile {example} --project {str(root)!r}")
+        if args.template == "minimal":
+            print(f"Build: python {str(root / 'build.py')!r}")
+        return
+    if args.command in ("compile", "compile-checks"):
+        if sum(map(bool, (args.name, args.all, args.layer))) != 1:
+            unit = "check" if args.command == "compile-checks" else "model/source"
+            raise SelectJoinError(f"Choose one {unit} name, --all, or --layer.")
+    root = args.project or discover()
+    if args.command == "skills":
+        from .agents import skills, write_skills
+
+        if args.write:
+            if args.dir.is_absolute():
+                raise SelectJoinError("--dir must be a folder inside the project.")
+            written = write_skills(Path(root) / args.dir, force=args.force)
+            for path in written:
+                print(f"Wrote {path}")
+            return
+        rows = [{"name": skill.name, "description": skill.description} for skill in skills()]
+        if args.json:
+            print(json.dumps(rows, indent=2))
+        else:
+            for row in rows:
+                print(f"{row['name']}\n  {row['description']}")
+        return
+    if args.command == "agents":
+        from .agents import GUIDE
+
+        if not args.write:
+            print(GUIDE, end="")
+            return
+        target = Path(root) / "AGENTS.md"
+        if target.exists() and not args.force:
+            raise SelectJoinError(f"{target} already exists. Use --force to replace it.")
+        target.write_text(GUIDE, encoding="utf-8")
+        print(f"Wrote {target}")
+        return
+    if args.command == "export" and args.format == "airflow":
+        from .airflow_export import write_airflow
+
+        written = write_airflow(
+            Project.load(root, full_refresh=True),
+            args.output,
+            dag_id=args.dag_id,
+            conn_id=args.conn_id,
+            schedule=args.schedule,
+            dialect=args.dialect,
+            schema=args.schema,
+            force=args.force,
+        )
+        for path in written:
+            print(f"Wrote {path}", file=sys.stderr)
+        print(f"Exported an Airflow DAG with {len(written) - 1} tasks to {args.output}")
+        return
+    if args.command == "export" and args.format == "lookml":
+        from .lookml_export import write_lookml
+
+        written = write_lookml(
+            Project.load(root, full_refresh=True),
+            args.output,
+            layer=args.layer,
+            everything=args.all,
+            dialect=args.dialect,
+            schema=args.schema,
+            force=args.force,
+        )
+        for path in written:
+            print(f"Wrote {path}", file=sys.stderr)
+        print(f"Exported {len(written)} LookML views to {args.output}")
+        return
+    if args.command == "export":
+        from .dbt_export import write_dbt
+
+        # dbt decides at run time whether a model is incremental, so export full queries.
+        written = write_dbt(
+            Project.load(root, full_refresh=True),
+            args.output,
+            dialect=args.dialect,
+            force=args.force,
+        )
+        for path in written:
+            print(f"Wrote {path}", file=sys.stderr)
+        print(f"Exported {len(written)} files to {args.output}")
+        return
+    if args.command == "watch":
+        from .development import watch
+
+        watch(
+            root,
+            args.name,
+            interval=args.interval,
+            once=args.once,
+            output=args.output,
+            force=args.force,
+            as_of=args.as_of,
+            full_refresh=args.full_refresh,
+        )
+        return
+    project = Project.load(root, as_of=args.as_of, full_refresh=args.full_refresh)
+    if args.command == "contract":
+        from .diffing import contract
+
+        text = json.dumps(contract(project), indent=2) + "\n"
+        if not args.output:
+            print(text, end="")
+            return
+        if args.output.exists() and not args.force:
+            raise SelectJoinError(f"{args.output} already exists. Use --force to replace it.")
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(text, encoding="utf-8")
+        print(f"Wrote {args.output}")
+        return
+    if args.command == "diff":
+        from .diffing import baseline, compare, contract
+
+        def load(path):
+            return Project.load(path, as_of=args.as_of, full_refresh=args.full_refresh)
+
+        changes = compare(baseline(project.root, args.against, load), contract(project))
+        breaking = sum(change["breaking"] for change in changes)
+        if args.json:
+            result = {"against": args.against, "breaking": breaking, "changes": changes}
+            print(json.dumps(result, indent=2))
+        elif not changes:
+            print(f"No changes to any unit's shape since {args.against}.")
+        else:
+            other = len(changes) - breaking
+            print(f"Since {args.against}: {breaking} breaking, {other} other.")
+            width = max(len(change["unit"]) for change in changes)
+            for change in changes:
+                label = "BREAKING" if change["breaking"] else "ok"
+                print(f"{label:<9} {change['unit']:<{width}}  {change['detail']}")
+        return 1 if breaking else 0
+    if args.command == "types":
+        from .development import editor_types
+
+        if args.output.suffix != ".py":
+            raise SelectJoinError("Typed factories must be saved to a .py file.")
+        if args.output.exists() and not args.force:
+            raise SelectJoinError("Output already exists; use --force to regenerate it.")
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(editor_types(project), encoding="utf-8")
+        print(f"Generated typed factories: {args.output}")
+        return
+    if args.command == "serve":
+        from .server import serve
+
+        serve(project.root, port=args.port, as_of=args.as_of, full_refresh=args.full_refresh)
+        return
+    if args.command == "lineage":
+        print(
+            json.dumps(
+                project.lineage(
+                    args.name,
+                    args.column,
+                    depth=args.depth,
+                    direction=args.direction,
+                    limit=args.limit,
+                ),
+                indent=2,
+            )
+        )
+        return
+    if args.command == "inspect":
+        info = project.inspect(args.name)
+        if args.json:
+            print(json.dumps(info, indent=2))
+        else:
+            print(f"{info['name']} · {info['layer'] or info['kind']} · {info['materialization']}")
+            print(f"Grain: {', '.join(info['grain']) or 'not declared'}")
+            print(f"Columns: {info['columns'] or 'unknown; declare a source schema'}")
+            print(f"Direct upstream: {', '.join(info['upstream']) or 'none'}")
+            print(f"Direct downstream: {', '.join(info['downstream']) or 'none'}")
+        return
+    if args.command == "new":
+        name, path = project.new_model(
+            args.name, layer=args.layer, upstream=args.upstream, grain=args.grain
+        )
+        print(f"Created {name}: {path}")
+        print(f"Edit the file, then run: selectjoin compile {name} --project {str(project.root)!r}")
+        return
+    if args.command == "layers":
+        rows = [
+            {
+                "name": layer.name,
+                "path": str(project.model_directory + "/" + layer.path),
+                "prefix": layer.prefix,
+                "description": layer.description,
+                "models": len(project.in_layer(layer.name)),
+            }
+            for layer in project.layers.values()
+        ]
+        if args.json:
+            print(json.dumps(rows, indent=2))
+        else:
+            print(f"{'LAYER':<12} {'PREFIX':<9} {'MODELS':<7} USE CASE")
+            for row in rows:
+                print(
+                    f"{row['name']:<12} {row['prefix']:<9} {row['models']:<7} {row['description']}"
+                )
+        return
+    if args.command in ("checks", "compile-checks"):
+        checks = project.checks(layer=args.layer)
+        if args.command == "checks":
+            rows = [
+                {
+                    "name": check.name,
+                    "model": check.model,
+                    "layer": project.unit(check.model).layer,
+                    "description": check.description,
+                }
+                for check in checks
+            ]
+            if args.json:
+                print(json.dumps(rows, indent=2))
+            else:
+                print(f"{'CHECK':<42} {'LAYER':<12} RULE")
+                for row in rows:
+                    print(f"{row['name']:<42} {row['layer'] or '-':<12} {row['description']}")
+            return
+        if args.name:
+            checks = [check for check in checks if check.name == args.name]
+        if not checks:
+            raise SelectJoinError(
+                "No matching checks. Define checks.py and run 'selectjoin checks'."
+            )
+        compiled = {
+            check.name: project.compile_check(check, dialect=args.dialect) for check in checks
+        }
+        if args.output:
+            outputs = {
+                args.output.joinpath(*name.split(".")).with_suffix(".sql")
+                if args.all or args.layer
+                else args.output: sql
+                for name, sql in compiled.items()
+            }
+            _write_sql(outputs, force=args.force)
+        else:
+            for name, sql in compiled.items():
+                if args.all or args.layer:
+                    print(f"-- {name}")
+                print(sql, end="")
+        return
+    if args.command == "list":
+        names = project.in_layer(args.layer) if args.layer else project.order()
+        rows = [
+            {
+                "name": name,
+                "kind": project.units[name].kind,
+                "dependencies": sorted(project.units[name].dependencies),
+                "description": project.units[name].description,
+                "layer": project.units[name].layer,
+                "grain": list(project.units[name].grain),
+            }
+            for name in names
+        ]
+        if args.json:
+            print(json.dumps(rows, indent=2))
+        else:
+            print(f"{'LAYER':<12} {'NAME':<32} {'GRAIN':<20} DIRECT UPSTREAM")
+            for row in rows:
+                print(
+                    f"{row['layer'] or '-':<12} {row['name']:<32} "
+                    f"{', '.join(row['grain']) or '-':<20} {', '.join(row['dependencies']) or '-'}"
+                )
+    elif args.command == "check":
+        for name in project.order():
+            project.compile(name)
+        checks = project.checks()
+        for check in checks:
+            project.compile_check(check)
+        if args.json:
+            result = {
+                "ok": True,
+                "dialect": project.dialect,
+                "units": len(project.units),
+                "checks": len(checks),
+            }
+            print(json.dumps(result, indent=2))
+            return
+        print(f"OK: {len(project.units)} sources/models validated ({project.dialect}).")
+        if checks:
+            print(f"{len(checks)} data check queries compiled; no queries executed.")
+    elif args.command == "deps":
+        directions = [
+            direction
+            for direction in ("upstream", "downstream")
+            if getattr(args, direction) or not (args.upstream or args.downstream)
+        ]
+        result = {
+            direction: project.related(args.name, direction, direct=args.direct)
+            for direction in directions
+        }
+        if args.json:
+            print(json.dumps({"name": args.name, **result}, indent=2))
+        else:
+            for direction, names in result.items():
+                print(f"{direction} of {args.name} ({'direct' if args.direct else 'transitive'}):")
+                for name in names:
+                    print(f"  {project.units[name].kind:<8} {name}")
+                if not names:
+                    print("  (none)")
+    elif args.command == "compile":
+        names = (
+            project.in_layer(args.layer)
+            if args.layer
+            else (project.order() if args.all else [args.name])
+        )
+        if not names:
+            raise SelectJoinError(f"No models in layer '{args.layer}'.")
+        if args.local and args.materialize:
+            raise SelectJoinError("Choose --local or --materialize.")
+        compiled = {
+            name: project.materialize(name, dialect=args.dialect)
+            if args.materialize
+            else (
+                parse_one(
+                    project.inspect(name, include_expanded=False)["local_sql"], read=project.dialect
+                ).sql(
+                    dialect=args.dialect or project.dialect,
+                    pretty=True,
+                    unsupported_level=ErrorLevel.RAISE,
+                )
+                + "\n"
+                if args.local
+                else project.compile(name, dialect=args.dialect, readable=args.readable)
+            )
+            for name in names
+        }
+        if args.output:
+            outputs = {
+                args.output.joinpath(*name.split(".")).with_suffix(".sql")
+                if args.all or args.layer
+                else args.output: sql
+                for name, sql in compiled.items()
+            }
+            _write_sql(outputs, force=args.force)
+        else:
+            for name, sql in compiled.items():
+                if args.all or args.layer:
+                    print(f"-- {name}")
+                print(sql, end="")
+
+
+def main(argv=None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        return run(args) or 0
+    except (SelectJoinError, OSError) as error:
+        if args.debug:
+            raise
+        if args.command == "check" and args.json:
+            from .agents import diagnostic
+
+            print(json.dumps({"ok": False, "error": diagnostic(str(error))}, indent=2))
+            return 1
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130

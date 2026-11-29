@@ -1,0 +1,12 @@
+recursive-include docs *.md
+recursive-include examples/starter *.py *.toml *.md *.json
+recursive-include examples/shop *.py *.toml *.md
+recursive-include examples/layers *.py *.toml *.md
+recursive-include examples/incremental *.py *.toml *.md
+recursive-include examples/presets *.py *.toml *.md
+recursive-include examples/builder *.py *.md
+include examples/scripted/workflow.py
+include examples/scripted/end_to_end.py
+include examples/scripted/metadata.json
+include examples/scripted/README.md
+recursive-include src/selectjoin/skills *.md

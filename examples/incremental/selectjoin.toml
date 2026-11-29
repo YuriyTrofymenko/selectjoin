@@ -1,0 +1,10 @@
+dialect = "duckdb"
+
+[windows.daily]
+days = 1
+overlap_hours = 6
+timezone = "UTC"
+timestamp_type = "TIMESTAMPTZ"
+# For a backfill, replace the relative window with explicit bounds:
+# start = "2026-10-01T00:00:00Z"
+# end = "2026-10-05T00:00:00Z"

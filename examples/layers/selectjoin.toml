@@ -1,0 +1,9 @@
+dialect = "duckdb"
+sources = "sources"
+models = "models"
+
+# Add another use case without changing the compiler:
+# [layers.snapshots]
+# path = "intermediate/snapshots"
+# prefix = "int_"
+# description = "Build historical object snapshots."

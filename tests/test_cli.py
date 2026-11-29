@@ -1,0 +1,317 @@
+import json
+import sqlite3
+import subprocess
+import sys
+
+import pytest
+
+from selectjoin import Project
+from selectjoin.cli import main
+from selectjoin.starter import init_project
+
+
+def test_cli_init_list_check_compile_and_deps(tmp_path, capsys):
+    root = tmp_path / "shop"
+    assert main(["init", str(root), "--template", "shop"]) == 0
+    assert "Created project" in capsys.readouterr().out
+    assert main(["list", "--project", str(root), "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert len(rows) == 5
+    assert {row["kind"] for row in rows} == {"source", "model"}
+    assert main(["check", "--project", str(root)]) == 0
+    assert "OK: 5" in capsys.readouterr().out
+    assert main(["compile", "customer_revenue", "--project", str(root)]) == 0
+    assert "FROM raw.orders" in capsys.readouterr().out
+    assert (
+        main(["deps", "orders", "--downstream", "--direct", "--json", "--project", str(root)]) == 0
+    )
+    assert json.loads(capsys.readouterr().out) == {
+        "name": "orders",
+        "downstream": ["completed_orders"],
+    }
+
+
+def test_output_files_are_not_overwritten_and_all_preflight(tmp_path, capsys):
+    root = init_project(tmp_path / "shop", template="shop")
+    output = tmp_path / "target"
+    existing = output / "high_value_customers.sql"
+    existing.parent.mkdir()
+    existing.write_text("my existing SQL\n")
+    args = ["compile", "--all", "--project", str(root), "--output", str(output)]
+    assert main(args) == 1
+    assert existing.read_text() == "my existing SQL\n"
+    assert list(output.iterdir()) == [existing]
+    assert "already exists" in capsys.readouterr().err
+    assert main([*args, "--force"]) == 0
+    assert len(list(output.glob("*.sql"))) == 5
+    assert "total_revenue >= 1000" in existing.read_text()
+
+
+def test_init_preserves_existing_files(tmp_path, capsys):
+    readme = tmp_path / "README.md"
+    readme.write_text("Keep this")
+    assert main(["init", str(tmp_path)]) == 1
+    assert "Refusing to replace" in capsys.readouterr().err
+    assert readme.read_text() == "Keep this"
+    assert not (tmp_path / "selectjoin.toml").exists()
+
+
+def test_discovery_and_useful_errors(tmp_path, capsys, monkeypatch):
+    root = init_project(tmp_path / "shop", template="shop")
+    monkeypatch.chdir(root / "models")
+    assert main(["compile", "orders"]) == 0
+    assert "FROM raw.orders" in capsys.readouterr().out
+    assert main(["compile", "typo"]) == 1
+    error = capsys.readouterr().err
+    assert "Unknown model or source 'typo'" in error
+    assert "Traceback" not in error
+    assert main(["compile"]) == 1
+    assert "Choose one" in capsys.readouterr().err
+    assert main(["compile", "orders", "--all"]) == 1
+    assert "Choose one" in capsys.readouterr().err
+
+
+def test_real_module_entrypoint_in_another_directory(tmp_path):
+    root = init_project(tmp_path / "shop", template="shop")
+    result = subprocess.run(
+        [sys.executable, "-m", "selectjoin", "compile", "customer_revenue"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert 'SUM(orders.amount) AS "total_revenue"' in result.stdout
+
+
+def test_invalid_output_dialect_fails_without_writing(tmp_path, capsys):
+    root = init_project(tmp_path / "shop", template="shop")
+    output = tmp_path / "out.sql"
+    assert (
+        main(
+            [
+                "compile",
+                "orders",
+                "--project",
+                str(root),
+                "--dialect",
+                "typo",
+                "--output",
+                str(output),
+            ]
+        )
+        == 1
+    )
+    assert "Cannot compile" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def test_minimal_init_defaults_to_one_source_and_runnable_build(tmp_path, capsys):
+    root = tmp_path / "minimal"
+    assert main(["init", str(root)]) == 0
+    message = capsys.readouterr().out
+    assert "selectjoin compile orders" in message
+    assert "build.py" in message
+    project = Project.load(root)
+    assert list(project.units) == ["orders"]
+    assert not project.models()
+    assert not (root / "components").exists()
+    result = subprocess.run(
+        [sys.executable, str(root / "build.py")],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert 'FROM "raw"."orders"' in result.stdout
+    assert "No models yet" in result.stdout
+    assert not (root / "target").exists()
+
+
+def test_staging_init_compiles_and_normalizes_without_changing_rows(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert main(["init", "--include-staging"]) == 0
+    assert "selectjoin compile stg_orders" in capsys.readouterr().out
+    project = Project.load(tmp_path)
+    assert set(project.units) == {"orders", "stg_orders"}
+    assert [unit.name for unit in project.models(layer="staging")] == ["stg_orders"]
+    assert project.unit("stg_orders").dependencies == {"orders"}
+    assert project.unit("stg_orders").grain == ()
+    assert '"normalized_order_status" AS (' in project.compile("stg_orders")
+    assert list(project.columns("stg_orders")) == [
+        "order_id",
+        "customer_id",
+        "status",
+        "amount",
+        "ordered_at",
+    ]
+    # SELECT-only fixture: exercise duplicates, NULLs, blanks and untouched values.
+    compiled = project.compile("stg_orders").replace(
+        'FROM "raw"."orders"', "FROM input_orders AS orders"
+    )
+    fixture = (
+        "input_orders(order_id, customer_id, status, amount, ordered_at) AS "
+        "(VALUES (1, 10, ' Completed ', 12.5, '2026-01-01'), "
+        "(1, 10, '   ', NULL, '2026-01-02'), "
+        "(2, 20, NULL, -5, '2026-01-03'))"
+    )
+    with sqlite3.connect(":memory:") as connection:
+        rows = connection.execute(compiled.replace("WITH ", f"WITH {fixture}, ", 1)).fetchall()
+    assert rows == [
+        (1, 10, "completed", 12.5, "2026-01-01"),
+        (1, 10, None, None, "2026-01-02"),
+        (2, 20, None, -5, "2026-01-03"),
+    ]
+    assert main(["check", "--project", str(tmp_path)]) == 0
+    capsys.readouterr()
+
+
+def test_staging_build_regenerates_only_with_explicit_overwrite(tmp_path):
+    root = init_project(tmp_path / "staging", include_staging=True)
+    command = [sys.executable, str(root / "build.py")]
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    output = root / "target/sql/stg_orders.sql"
+    original = output.read_text()
+    assert "LOWER" in original
+    component = root / "components/staging.py"
+    component.write_text(component.read_text().replace(".lowercase_text(", ".uppercase_text("))
+    refused = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert refused.returncode == 1
+    assert "Refusing to replace" in refused.stderr
+    assert "Traceback" not in refused.stderr
+    assert output.read_text() == original
+    rebuilt = subprocess.run(
+        [*command, "--overwrite"], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert rebuilt.returncode == 0, rebuilt.stderr
+    assert "UPPER" in output.read_text()
+    assert "LOWER" not in output.read_text()
+
+
+def test_minimal_build_follows_renamed_sources_and_supports_help(tmp_path):
+    root = init_project(tmp_path / "minimal")
+    (root / "sources/orders.py").rename(root / "sources/events.py")
+    source = root / "sources/events.py"
+    source.write_text(source.read_text().replace('name="orders"', 'name="events"'))
+    command = [sys.executable, str(root / "build.py")]
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "declared events input" in result.stdout
+    assert 'FROM "raw"."orders"' in result.stdout
+    help_result = subprocess.run([*command, "--help"], cwd=tmp_path, capture_output=True, text=True)
+    assert help_result.returncode == 0
+    assert "--overwrite" in help_result.stdout
+
+
+@pytest.mark.parametrize(
+    "conflict", ["README.md", "components/staging.py", "build.py", "metadata.json"]
+)
+def test_staging_init_preserves_existing_files_before_writing(tmp_path, capsys, conflict):
+    existing = tmp_path / conflict
+    existing.parent.mkdir(parents=True, exist_ok=True)
+    existing.write_text("Keep my changes")
+    assert main(["init", str(tmp_path), "--include-staging"]) == 1
+    assert "Refusing to replace" in capsys.readouterr().err
+    assert existing.read_text() == "Keep my changes"
+    assert not (tmp_path / "selectjoin.toml").exists()
+
+
+def test_staging_init_preflights_parent_conflicts(tmp_path, capsys):
+    (tmp_path / "components").write_text("Keep this file")
+    assert main(["init", str(tmp_path), "--include-staging"]) == 1
+    assert "non-directory parent" in capsys.readouterr().err
+    assert (tmp_path / "components").read_text() == "Keep this file"
+    assert not (tmp_path / "selectjoin.toml").exists()
+
+
+@pytest.mark.parametrize("template", ["layers", "shop", "incremental"])
+def test_staging_flag_rejects_other_templates_before_writing(tmp_path, capsys, template):
+    root = tmp_path / "project"
+    assert main(["init", str(root), "--include-staging", "--template", template]) == 1
+    assert "applies to the minimal starter" in capsys.readouterr().err
+    assert not root.exists()
+
+
+def test_check_json_reports_success_and_located_errors(tmp_path, capsys):
+    root = init_project(tmp_path / "shop", template="shop")
+    assert main(["check", "--json", "--project", str(root)]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "ok": True,
+        "dialect": "duckdb",
+        "units": 5,
+        "checks": 0,
+    }
+
+    model = root / "models" / "completed_orders.py"
+    model.write_text(model.read_text().replace('ctx.ref("orders")', 'ctx.ref("ordrs")'))
+    assert main(["check", "--json", "--project", str(root)]) == 1
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert result["ok"] is False
+    assert result["error"]["file"] == "models/completed_orders.py"
+    assert "ordrs" in result["error"]["message"]
+    assert captured.err == ""
+
+
+def test_diagnostic_extracts_file_line_and_suggestion():
+    from selectjoin.agents import diagnostic
+
+    assert diagnostic("models/marts/a.py:13 (a): Unknown column: x Did you mean 'y'?") == {
+        "message": "models/marts/a.py:13 (a): Unknown column: x Did you mean 'y'?",
+        "file": "models/marts/a.py",
+        "line": 13,
+        "suggestion": "y",
+    }
+    assert diagnostic("Choose one model/source name, --all, or --layer.") == {
+        "message": "Choose one model/source name, --all, or --layer.",
+        "file": None,
+        "line": None,
+        "suggestion": None,
+    }
+
+
+def test_agents_prints_guide_and_writes_agents_file_once(tmp_path, capsys):
+    root = init_project(tmp_path / "shop", template="shop")
+    assert main(["agents"]) == 0
+    guide = capsys.readouterr().out
+    assert "selectjoin check --json" in guide
+    assert main(["agents", "--write", "--project", str(root)]) == 0
+    assert (root / "AGENTS.md").read_text() == guide
+    capsys.readouterr()
+    assert main(["agents", "--write", "--project", str(root)]) == 1
+    assert "already exists" in capsys.readouterr().err
+    assert main(["agents", "--write", "--force", "--project", str(root)]) == 0
+
+
+def test_skills_list_and_install_into_the_project(tmp_path, capsys):
+    from selectjoin.agents import skills
+
+    bundled = skills()
+    assert [skill.name for skill in bundled] == [
+        "selectjoin-add-model",
+        "selectjoin-change-model",
+        "selectjoin-reuse-logic",
+        "selectjoin-trace-column",
+    ]
+    for skill in bundled:
+        assert skill.text.startswith(f"---\nname: {skill.name}\ndescription: ")
+        assert "Use when" in skill.description and "selectjoin " in skill.text
+
+    assert main(["skills", "--json"]) == 0
+    assert [row["name"] for row in json.loads(capsys.readouterr().out)] == [
+        skill.name for skill in bundled
+    ]
+
+    root = init_project(tmp_path / "shop", template="shop")
+    assert main(["skills", "--write", "--project", str(root)]) == 0
+    installed = root / ".claude" / "skills" / "selectjoin-add-model" / "SKILL.md"
+    assert installed.read_text() == bundled[0].text
+    capsys.readouterr()
+    assert main(["skills", "--write", "--project", str(root)]) == 1
+    assert "already exist" in capsys.readouterr().err
+    assert main(["skills", "--write", "--force", "--project", str(root)]) == 0
+    assert main(["skills", "--write", "--dir", "/tmp/x", "--project", str(root)]) == 1
+    assert main(["skills", "--write", "--dir", "agents", "--project", str(root)]) == 0
+    assert (root / "agents" / "selectjoin-trace-column" / "SKILL.md").is_file()
+    # Installing skills does not disturb the project.
+    assert main(["check", "--project", str(root)]) == 0

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "dialect": "postgres",
+  "catalogs": ["warehouse"],
+  "schemas": [{"catalog": "warehouse", "name": "raw"}],
+  "tables": [
+    {
+      "name": "orders", "schema": "raw", "catalog": "warehouse", "kind": "BASE TABLE",
+      "columns": [
+        {"name": "order_id", "data_type": "BIGINT", "nullable": false, "position": 1},
+        {"name": "status", "data_type": "VARCHAR", "nullable": true, "position": 2},
+        {"name": "amount", "data_type": "DECIMAL(18, 2)", "nullable": true, "position": 3},
+        {"name": "updated_at", "data_type": "TIMESTAMP", "nullable": false, "position": 4}
+      ]
+    },
+    {
+      "name": "archived_orders", "schema": "raw", "catalog": "warehouse", "kind": "BASE TABLE",
+      "columns": [
+        {"name": "order_id", "data_type": "BIGINT", "nullable": false, "position": 1},
+        {"name": "status", "data_type": "VARCHAR", "nullable": true, "position": 2},
+        {"name": "amount", "data_type": "DECIMAL(18, 2)", "nullable": true, "position": 3},
+        {"name": "updated_at", "data_type": "TIMESTAMP", "nullable": false, "position": 4}
+      ]
+    }
+  ]
+}
