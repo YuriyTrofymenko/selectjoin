@@ -8,9 +8,16 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request cancels the run it replaces.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    # A normal run takes about three minutes; stop anything that hangs.
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
