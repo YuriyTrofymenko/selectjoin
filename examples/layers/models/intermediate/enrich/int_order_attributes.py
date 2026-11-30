@@ -1,10 +1,10 @@
-from selectjoin import Context, Relation, model
+from selectjoin import model, ref
 
 
-@model(layer="enrich", grain="order_id")
-def build(ctx: Context) -> Relation:
-    orders = ctx.query("int_all_orders")
+@model(grain="order_id")
+def build():
+    orders = ref("int_all_orders")
     return orders.derive(
-        net_amount=orders.c.gross_amount - orders.c.discount_amount,
-        is_completed=orders.c.status == "completed",
+        net_amount=orders.gross_amount - orders.discount_amount,
+        is_completed=orders.status == "completed",
     )

@@ -20,30 +20,53 @@ columns use `rows.c.amount` or `fn.col("amount")`. See the
 Requires Python 3.11 or newer and SelectJoin installed:
 
 ```sh
-selectjoin init my_project --include-staging
+selectjoin init my_project
 cd my_project
-python build.py
-selectjoin inspect stg_orders
-selectjoin deps stg_orders --upstream
+selectjoin check
+selectjoin compile stg_orders
 ```
 
 This creates an example metadata snapshot, one declared source, one ordinary
-reusable component, one staging model, and a build script. The source reads column
-names and types from `metadata.json` using `snapshot_table()`. Source and model
-names are explicit, and models import helpers with `from components.staging import ...`.
-The component explicitly trims and lowercases `status`
-and turns empty status strings into NULL. It preserves all rows and other columns.
-Edit the component, then run `python build.py --overwrite` to regenerate
-`target/sql/stg_orders.sql`. No database connection or data is needed.
-Source references accept transformations directly, and
-`.named("normalized_order_status")` preserves the component's result as a readable
-CTE. The build script calls `build_project(__file__, output="target/sql")`;
-the package handles arguments, errors, and output protection.
-See the [generated starter example](examples/starter/README.md).
+reusable component, and one staging model. The source reads column names and types
+from `metadata.json` using `snapshot_table()`. The component trims and lowercases
+`status` and turns empty status strings into NULL; it preserves all rows and other
+columns. No database connection or data is needed.
 
-Without `--include-staging`, `init` creates a source-only starter with a build
-script that prints the source SQL until you add models. The larger examples remain
-available through `--template layers`, `--template shop`, or `--template incremental`.
+Add a model on top with
+`selectjoin new order_totals --layer marts --from stg_orders --grain order_id`.
+
+`selectjoin init my_project --bare` creates only the source. The larger examples
+are `--template layers`, `--template shop`, and `--template incremental`. Every
+starter also has a `build.py` that compiles all models from a script.
+
+## The recommended style
+
+Every example and starter is written the same way:
+
+```python
+from selectjoin import model, ref, select
+
+
+@model(grain="order_id")
+def build():
+    orders = ref("stg_orders")
+    return (
+        select(orders.order_id, (orders.amount - orders.discount).as_("net_amount"))
+        .from_(orders)
+        .where(orders.status == "completed")
+    )
+```
+
+- `build()` takes no arguments and returns a query.
+- `ref("name")` references a model, `source("name")` a source, and `table(...)`
+  declares a physical table inside a source.
+- Columns are attributes of the relation (`orders.amount`), so a typo is reported
+  with its file and line.
+- `select(...).from_(...)` describes one SQL block.
+
+The older `build(ctx)` with `Query.from_(ctx.ref(...))` and SQL strings still works,
+and is useful when a query is easier to write as text. New code and the scaffold
+from `selectjoin new` use the style above.
 
 ## Try the layered example
 
@@ -111,8 +134,8 @@ selectjoin compile --all --output target/sql
 
 `new` creates a starting query for you to edit, adds the prefix, and chooses its
 folder. It refuses to replace existing models. Repeat `--grain` for composite
-keys. `init` defaults to the minimal starter; `--include-staging` adds one staging
-model and component. `--template layers` creates the layered example;
+keys. `init` defaults to the minimal starter with one staging model and
+component; `--bare` leaves them out. `--template layers` creates the layered example;
 `--template shop` creates the earlier
 five-unit example; `--template incremental` creates a bounded-event merge
 playground. Use `--force` when regenerating existing SQL output files.

@@ -28,9 +28,14 @@ def parser() -> argparse.ArgumentParser:
         help="Starter to create (default: minimal)",
     )
     init.add_argument(
+        "--bare",
+        action="store_true",
+        help="Minimal starter with one source and no model",
+    )
+    init.add_argument(
         "--include-staging",
         action="store_true",
-        help="Add a reusable status-cleaning component and staging model to the minimal starter",
+        help="Include the staging model in the minimal starter (now the default)",
     )
 
     listing = commands.add_parser("list", help="List models and sources")
@@ -203,17 +208,24 @@ def _write_sql(outputs: dict[Path, str], *, force: bool):
 
 def run(args):
     if args.command == "init":
-        root = init_project(args.path, template=args.template, include_staging=args.include_staging)
-        print(f"Created project: {root}")
+        if args.bare and (args.include_staging or args.template != "minimal"):
+            raise SelectJoinError("--bare applies to the minimal starter on its own.")
+        # A first project should have something to compile, so the minimal starter
+        # comes with a staging model unless --bare is given.
+        staging = args.include_staging or (args.template == "minimal" and not args.bare)
+        init_project(args.path, template=args.template, include_staging=staging)
         example = {
-            "minimal": "stg_orders" if args.include_staging else "orders",
+            "minimal": "stg_orders" if staging else "orders",
             "layers": "mart_customer_revenue",
             "shop": "customer_revenue",
             "incremental": "stg_events",
         }[args.template]
-        print(f"Try: selectjoin compile {example} --project {str(root)!r}")
-        if args.template == "minimal":
-            print(f"Build: python {str(root / 'build.py')!r}")
+        print(f"Created project: {args.path}")
+        print("Next:")
+        if args.path != ".":
+            print(f"  cd {args.path}")
+        print("  selectjoin check")
+        print(f"  selectjoin compile {example}")
         return
     if args.command in ("compile", "compile-checks"):
         if sum(map(bool, (args.name, args.all, args.layer))) != 1:
@@ -390,8 +402,12 @@ def run(args):
         name, path = project.new_model(
             args.name, layer=args.layer, upstream=args.upstream, grain=args.grain
         )
-        print(f"Created {name}: {path}")
-        print(f"Edit the file, then run: selectjoin compile {name} --project {str(project.root)!r}")
+        try:
+            shown = path.relative_to(Path.cwd())
+        except ValueError:
+            shown = path
+        print(f"Created {name}: {shown}")
+        print(f"Edit the file, then run: selectjoin compile {name}")
         return
     if args.command == "layers":
         rows = [

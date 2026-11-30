@@ -17,6 +17,37 @@ def expression(value):
     return value.copy() if isinstance(value, exp.Expression) else literal(value)
 
 
+# How tightly each SQL operator binds; anything not listed (columns, literals,
+# function calls, casts) never needs parentheses.
+_PRECEDENCE = {
+    exp.Or: 1,
+    exp.And: 2,
+    exp.Not: 3,
+    **dict.fromkeys((exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE, exp.Is), 4),
+    **dict.fromkeys((exp.Like, exp.ILike, exp.In, exp.Between), 4),
+    **dict.fromkeys((exp.Add, exp.Sub, exp.DPipe), 5),
+    **dict.fromkeys((exp.Mul, exp.Div, exp.Mod), 6),
+    exp.Neg: 7,
+    exp.Pow: 8,
+}
+# a - (b - c) and a / (b * c) need their right-hand grouping kept.
+_NOT_ASSOCIATIVE = (exp.Sub, exp.Div, exp.Mod, exp.Pow, exp.Neg, exp.Not)
+
+
+def _grouped(operand, parent, *, right):
+    """Wrap an operand in parentheses when SQL would otherwise regroup it."""
+    inner = _PRECEDENCE.get(type(operand))
+    outer = _PRECEDENCE.get(parent)
+    if inner is None or outer is None:
+        return operand
+    comparison = outer == 4
+    needs = inner < outer or (
+        inner == outer
+        and (comparison or parent is exp.Pow or (right and parent in _NOT_ASSOCIATIVE))
+    )
+    return exp.Paren(this=operand) if needs else operand
+
+
 @dataclass(frozen=True, eq=False)
 class Expr:
     tree: exp.Expression
@@ -40,7 +71,14 @@ class Expr:
         )
 
     def _binary(self, other, operation):
-        return Expr(operation(this=self.to_expression(), expression=expression(other)))
+        # Python has already applied operator precedence to build this tree. SQL text
+        # needs the grouping written out, or a * (b - c) would print as a * b - c.
+        return Expr(
+            operation(
+                this=_grouped(self.to_expression(), operation, right=False),
+                expression=_grouped(expression(other), operation, right=True),
+            )
+        )
 
     def __add__(self, other):
         return self._binary(other, exp.Add)
@@ -67,7 +105,7 @@ class Expr:
         return Expr(expression(other))._binary(self, exp.Pow)
 
     def __neg__(self):
-        return Expr(exp.Neg(this=self.to_expression()))
+        return Expr(exp.Neg(this=_grouped(self.to_expression(), exp.Neg, right=True)))
 
     def __abs__(self):
         return Expr(exp.Abs(this=self.to_expression()))
@@ -97,7 +135,7 @@ class Expr:
         return Expr(exp.or_(self.to_expression(), expression(other)))
 
     def __invert__(self):
-        return Expr(exp.Not(this=self.to_expression()))
+        return Expr(exp.Not(this=_grouped(self.to_expression(), exp.Not, right=True)))
 
     def __radd__(self, other):
         return Expr(expression(other))._binary(self, exp.Add)

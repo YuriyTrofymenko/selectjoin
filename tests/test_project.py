@@ -216,13 +216,13 @@ def test_project_helpers_are_isolated_and_reload_without_stale_bytecode(tmp_path
     helper.write_text(original.replace('"completed"', '"cancelled"'))
     os.utime(helper, ns=(timestamp, timestamp))
     assert "cancelled" in Project.load(first).compile("completed_orders")
-    assert "status = 'completed'" in Project.load(second).compile("completed_orders")
+    assert "\"status\" = 'completed'" in Project.load(second).compile("completed_orders")
     unit = first / "models/high_value_customers.py"
     timestamp = unit.stat().st_mtime_ns
     Project.load(first)
     unit.write_text(unit.read_text().replace("1000", "2000"))
     os.utime(unit, ns=(timestamp, timestamp))
-    assert "total_revenue >= 2000" in Project.load(first).compile("high_value_customers")
+    assert '"total_revenue" >= 2000' in Project.load(first).compile("high_value_customers")
     assert not any(name.startswith("_selectjoin_project_") for name in sys.modules)
 
 

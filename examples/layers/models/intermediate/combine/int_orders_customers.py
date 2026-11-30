@@ -1,19 +1,19 @@
-from selectjoin import Query, model
+from selectjoin import model, ref, select
 
 
-@model(layer="combine", grain="order_id")
-def build(ctx):
-    orders = ctx.ref("int_order_attributes", alias="orders")
-    customers = ctx.ref("stg_customers", alias="customers")
+@model(grain="order_id")
+def build():
+    orders = ref("int_order_attributes")
+    customers = ref("stg_customers")
     return (
-        Query.from_(orders)
-        .join(customers, on="orders.customer_id = customers.customer_id", how="left")
-        .select(
-            "orders.order_id",
-            "orders.customer_id",
-            "orders.net_amount",
-            "orders.is_completed",
-            "customers.customer_name",
-            "customers.loyalty_discount_rate",
+        select(
+            orders.order_id,
+            orders.customer_id,
+            orders.net_amount,
+            orders.is_completed,
+            customers.customer_name,
+            customers.loyalty_discount_rate,
         )
+        .from_(orders)
+        .join(customers, on=orders.customer_id == customers.customer_id, how="left")
     )

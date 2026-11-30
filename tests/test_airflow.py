@@ -32,7 +32,8 @@ def test_stacked_query_reads_built_models_and_inlines_sources(tmp_path):
     query, upstream = stacked_query(project, "int_all_orders", dialect="duckdb", schema="analytics")
     sql = query.sql(dialect="duckdb", pretty=True)
     assert upstream == ["stg_archived_orders", "stg_orders"]
-    assert "FROM analytics.stg_orders" in sql and "FROM analytics.stg_archived_orders" in sql
+    assert 'FROM analytics.stg_orders AS "stg_orders"' in sql
+    assert 'FROM analytics.stg_archived_orders AS "stg_archived_orders"' in sql
     assert "raw.orders" not in sql
 
 
@@ -58,7 +59,7 @@ def test_export_airflow_writes_one_task_per_built_model(tmp_path):
     assert "dag_id='selectjoin'" in dag and "schedule='@daily'" in dag and "conn_id='duck'" in dag
     mart = files["selectjoin_sql/mart_customer_revenue.sql"]
     assert "CREATE OR REPLACE VIEW analytics.mart_customer_revenue AS" in mart
-    assert "FROM analytics.int_order_customer_features" in mart
+    assert 'FROM analytics.int_order_customer_features AS "int_order_customer_features"' in mart
     assert mart.rstrip().endswith(";")
     assert sorted(files) == sorted(
         ["selectjoin.py", *[f"selectjoin_sql/{name}.sql" for name in constants["MODELS"]]]

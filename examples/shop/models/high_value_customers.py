@@ -1,11 +1,12 @@
-from selectjoin import Query, model
+from selectjoin import model, ref, select
 
 
 @model(description="An example downstream model you can change and recompile.")
-def build(ctx):
+def build():
+    revenue = ref("customer_revenue")
     return (
-        Query.from_(ctx.ref("customer_revenue"))
-        .where("total_revenue >= 1000")
-        .select("customer_id", "name", "total_revenue")
-        .order_by("total_revenue DESC")
+        select(revenue.customer_id, revenue.name, revenue.total_revenue)
+        .from_(revenue)
+        .where(revenue.total_revenue >= 1000)
+        .order_by(revenue.total_revenue.desc())
     )

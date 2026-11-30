@@ -25,14 +25,14 @@ Stop it with Ctrl+C. Generated SQL files require `--force` to overwrite.
 For a separate playground, create a fresh directory:
 
 ```sh
-selectjoin init /tmp/selectjoin-sql-playground --include-staging
+selectjoin init /tmp/selectjoin-sql-playground
 selectjoin new order_flags --layer enrich --from stg_orders --grain order_id --project /tmp/selectjoin-sql-playground
 selectjoin compile int_order_flags --project /tmp/selectjoin-sql-playground
 ```
 
 `init` and `new` refuse to overwrite existing files. Choose another directory if
-one already exists. `--include-staging` adds one staging model and reusable
-component to the minimal starter. Use `--template layers` for the larger examples.
+one already exists. The minimal starter includes one staging model and a reusable
+component; `--bare` leaves them out. Use `--template layers` for the larger examples.
 
 ## A model is a header and a SQL query
 

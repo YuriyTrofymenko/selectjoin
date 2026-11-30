@@ -1,8 +1,9 @@
-from selectjoin import Query, model
+from selectjoin import model, ref
+
+from ....components.features import loyalty_adjusted_amount
 
 
-@model(layer="features", grain="order_id")
-def build(ctx):
-    return Query.from_(ctx.ref("int_orders_customers")).derive(
-        **ctx.component("components.features", "loyalty_features")()
-    )
+@model(grain="order_id")
+def build():
+    orders = ref("int_orders_customers")
+    return orders.derive(loyalty_adjusted_amount=loyalty_adjusted_amount(orders))

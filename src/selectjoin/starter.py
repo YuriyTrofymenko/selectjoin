@@ -18,84 +18,85 @@ __pycache__/
 """,
     "components/filters.py": '''"""Reusable row filters. Import these functions into any model."""
 
-from selectjoin import column, literal
 
-
-def completed_only(query, *, status_column="status"):
-    return query.where(column(status_column).eq(literal("completed")))
+def completed_only(orders):
+    """Keep the orders whose status is 'completed'."""
+    return orders.where(orders.status == "completed")
 ''',
     "components/metrics.py": '''"""Reusable output columns, imported into models."""
 
-from selectjoin import column, literal
 from selectjoin import functions as fn
 
 
-def revenue_columns(amount="amount", *, large_order_minimum=100):
-    return {
-        "total_revenue": fn.sum(fn.col(amount)),
-        "large_order_revenue": fn.sum_if(
-            fn.col(amount), column(amount) >= literal(large_order_minimum)
-        ),
-    }
+def revenue_columns(orders, *, large_order_minimum=100):
+    """Total revenue, and the part of it that comes from large orders."""
+    return (
+        fn.sum(orders.amount).as_("total_revenue"),
+        fn.sum_if(orders.amount, orders.amount >= large_order_minimum).as_("large_order_revenue"),
+    )
 ''',
-    "sources/orders.py": """from selectjoin import Query, source
+    "sources/orders.py": """from selectjoin import select, source, table
 
 
 @source(description="Orders from an existing physical table.")
-def build(ctx):
-    # This declares a table name; it does not open a connection.
-    return Query.from_(ctx.table("raw.orders")).select(
-        "order_id", "customer_id", "amount", "status", "ordered_at"
+def build():
+    # This declares a table name and its columns; it does not open a connection.
+    raw = table(
+        "raw.orders",
+        schema={
+            "order_id": "BIGINT",
+            "customer_id": "BIGINT",
+            "amount": "DECIMAL(18, 2)",
+            "status": "TEXT",
+            "ordered_at": "TIMESTAMP",
+        },
     )
+    return select(raw.order_id, raw.customer_id, raw.amount, raw.status, raw.ordered_at).from_(raw)
 """,
-    "sources/customers.py": """from selectjoin import Query, source
+    "sources/customers.py": """from selectjoin import select, source, table
 
 
 @source(description="Customer details from an existing physical table.")
-def build(ctx):
-    return Query.from_(ctx.table("raw.customers")).select("customer_id", "name")
+def build():
+    raw = table("raw.customers", schema={"customer_id": "BIGINT", "name": "TEXT"})
+    return select(raw.customer_id, raw.name).from_(raw)
 """,
-    "models/completed_orders.py": """from selectjoin import Query, model
+    "models/completed_orders.py": """from selectjoin import model, source
 
 from ..components.filters import completed_only
 
 
 @model(description="Completed orders, using a shared Python component.")
-def build(ctx):
-    orders = Query.from_(ctx.ref("orders"))
-    return orders.apply(completed_only)
+def build():
+    return completed_only(source("orders"))
 """,
-    "models/customer_revenue.py": """from selectjoin import Query, model
+    "models/customer_revenue.py": """from selectjoin import model, ref, select, source
 
 from ..components.metrics import revenue_columns
 
 
 @model(description="Revenue per customer, with a join and conditional aggregation.")
-def build(ctx):
-    orders = ctx.ref("completed_orders", alias="orders")
-    customers = ctx.ref("customers", alias="customers")
-
+def build():
+    orders = ref("completed_orders")
+    customers = source("customers")
     return (
-        Query.from_(orders)
-        .join(customers, on="orders.customer_id = customers.customer_id")
-        .group_by("customers.customer_id", "customers.name")
-        .select(
-            "customers.customer_id",
-            "customers.name",
-            **revenue_columns("orders.amount"),
-        )
+        select(customers.customer_id, customers.name, *revenue_columns(orders))
+        .from_(orders)
+        .join(customers, on=orders.customer_id == customers.customer_id)
+        .group_by(customers.customer_id, customers.name)
     )
 """,
-    "models/high_value_customers.py": """from selectjoin import Query, model
+    "models/high_value_customers.py": """from selectjoin import model, ref, select
 
 
 @model(description="An example downstream model you can change and recompile.")
-def build(ctx):
+def build():
+    revenue = ref("customer_revenue")
     return (
-        Query.from_(ctx.ref("customer_revenue"))
-        .where("total_revenue >= 1000")
-        .select("customer_id", "name", "total_revenue")
-        .order_by("total_revenue DESC")
+        select(revenue.customer_id, revenue.name, revenue.total_revenue)
+        .from_(revenue)
+        .where(revenue.total_revenue >= 1000)
+        .order_by(revenue.total_revenue.desc())
     )
 """,
     "README.md": """# SelectJoin starter
@@ -110,31 +111,33 @@ selectjoin deps customer_revenue --upstream --downstream
 selectjoin compile --all --output target/sql
 ```
 
-Change `raw.orders` and `raw.customers` in `sources/` to your table names.
-Edit Python functions in `models/` and recompile. SQL is only generated;
-no tables, credentials, database connection, or data are needed to try this.
+Change `raw.orders` and `raw.customers` in `sources/` to your table names and
+columns. Edit the Python functions in `models/` and compile again. SQL is only
+generated: no tables, credentials, database connection, or data are needed.
 Use `--force` when regenerating existing output files.
 
-The `dialect` in `selectjoin.toml` controls Query/ctx.sql parsing and SQL output.
-Use `selectjoin compile NAME --dialect postgres` for another output dialect.
-Each source and model has a unique filename-derived name across both folders.
-Subfolders give dotted names, for example `models/finance/revenue.py` is
-`finance.revenue`. Files beginning with `_` are helpers, not units.
+## How the models are written
+
+Every file follows the same pattern:
+
+- `build()` takes no arguments and returns a query.
+- `source("name")` references a source and `ref("name")` references a model.
+- Columns are attributes: `orders.amount`, `customers.name`.
+- `select(...).from_(...)` describes one SQL block, with `.where()`, `.join()`,
+  `.group_by()`, and `.order_by()`.
 
 Reusable Python functions live in `components/`:
-- `filters.py` transforms a Query, e.g. `orders.apply(completed_only)`.
-- `metrics.py` returns named columns, e.g. `.select(**revenue_columns("amount"))`.
 
-Import them into any model with `from ..components.filters import completed_only`
-or `from ..components.metrics import revenue_columns`. Add another leading dot
-for another nested model folder. They are ordinary Python functions, with no
-registration step or component decorator.
+- `filters.py` takes a relation and returns it filtered: `completed_only(orders)`.
+- `metrics.py` returns output columns: `select(..., *revenue_columns(orders))`.
 
-Query clauses return independent queries so components can be reused safely.
-`select()` replaces output columns; an unprojected Query starts with SELECT *.
-`select("customer_id", revenue=fn.sum(fn.col("amount")))` names an output column.
-Import package expressions with `from selectjoin import functions as fn`.
-The original SQLGlot builders (`select`, `exp`) still work for advanced SQL.
+Import them with `from ..components.filters import completed_only`. They are
+ordinary Python functions, with no registration step and no decorator.
+
+The `dialect` in `selectjoin.toml` controls the SQL that is generated. Use
+`selectjoin compile NAME --dialect postgres` for another dialect. Each source and
+model is named after its file, and names are unique across both folders. Files
+beginning with `_` are helpers, not units.
 """,
 }
 
@@ -168,5 +171,6 @@ def init_project(
     for name, content in files.items():
         file = root / name
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(content, encoding="utf-8")
+        # Templates are written as indented literals; files should not start blank.
+        file.write_text(content.lstrip("\n"), encoding="utf-8")
     return root

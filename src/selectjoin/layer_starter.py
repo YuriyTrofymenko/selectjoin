@@ -92,11 +92,12 @@ def clean_orders(orders):
     "components/features.py": '''
 """Features built from order attributes and customer attributes."""
 
+from selectjoin import functions as fn
 
-def loyalty_features():
-    return {
-        "loyalty_adjusted_amount": "net_amount * (1 - COALESCE(loyalty_discount_rate, 0))",
-    }
+
+def loyalty_adjusted_amount(orders):
+    """Net amount after the customer's loyalty discount; no discount counts as zero."""
+    return orders.net_amount * (1 - fn.coalesce(orders.loyalty_discount_rate, 0))
 ''',
     "sources/orders.py": """
 from selectjoin import select, source, table
@@ -202,95 +203,105 @@ def build():
     )
 """,
     "models/intermediate/combine/int_all_orders.py": """
-from selectjoin import Query, model
+from selectjoin import model, ref, select
 from selectjoin.components import latest_per_key
 
+COLUMNS = (
+    "order_id",
+    "customer_id",
+    "gross_amount",
+    "discount_amount",
+    "status",
+    "ordered_at",
+    "updated_at",
+)
 
-@model(layer="combine", grain="order_id")
-def build(ctx):
-    columns = (
-        "order_id",
-        "customer_id",
-        "gross_amount",
-        "discount_amount",
-        "status",
-        "ordered_at",
-        "updated_at",
-    )
-    current = Query.from_(ctx.ref("stg_orders")).select(*columns)
-    archive = Query.from_(ctx.ref("stg_archived_orders")).select(*columns)
-    return current.union(archive, distinct=False).apply(
-        latest_per_key,
-        by="order_id",
-        order_by=(
-            "updated_at DESC",
-            "ordered_at DESC",
-            "gross_amount DESC",
-            "discount_amount DESC",
-            "status ASC",
-            "customer_id ASC",
-        ),
+
+def same_columns(orders):
+    return select(*[orders.c[name] for name in COLUMNS]).from_(orders)
+
+
+@model(grain="order_id")
+def build():
+    current = same_columns(ref("stg_orders"))
+    archive = same_columns(ref("stg_archived_orders"))
+    combined = current.union(archive, distinct=False).cte("all_orders")
+    return latest_per_key(
+        combined,
+        by=[combined.order_id],
+        order_by=[
+            combined.updated_at.desc(),
+            combined.ordered_at.desc(),
+            combined.gross_amount.desc(),
+            combined.discount_amount.desc(),
+            combined.status.asc(),
+            combined.customer_id.asc(),
+        ],
     )
 """,
     "models/intermediate/enrich/int_order_attributes.py": """
-from selectjoin import Context, Relation, model
+from selectjoin import model, ref
 
 
-@model(layer="enrich", grain="order_id")
-def build(ctx: Context) -> Relation:
-    orders = ctx.query("int_all_orders")
+@model(grain="order_id")
+def build():
+    orders = ref("int_all_orders")
     return orders.derive(
-        net_amount=orders.c.gross_amount - orders.c.discount_amount,
-        is_completed=orders.c.status == "completed",
+        net_amount=orders.gross_amount - orders.discount_amount,
+        is_completed=orders.status == "completed",
     )
 """,
     "models/intermediate/combine/int_orders_customers.py": """
-from selectjoin import Query, model
+from selectjoin import model, ref, select
 
 
-@model(layer="combine", grain="order_id")
-def build(ctx):
-    orders = ctx.ref("int_order_attributes", alias="orders")
-    customers = ctx.ref("stg_customers", alias="customers")
+@model(grain="order_id")
+def build():
+    orders = ref("int_order_attributes")
+    customers = ref("stg_customers")
     return (
-        Query.from_(orders)
-        .join(customers, on="orders.customer_id = customers.customer_id", how="left")
-        .select(
-            "orders.order_id",
-            "orders.customer_id",
-            "orders.net_amount",
-            "orders.is_completed",
-            "customers.customer_name",
-            "customers.loyalty_discount_rate",
+        select(
+            orders.order_id,
+            orders.customer_id,
+            orders.net_amount,
+            orders.is_completed,
+            customers.customer_name,
+            customers.loyalty_discount_rate,
         )
+        .from_(orders)
+        .join(customers, on=orders.customer_id == customers.customer_id, how="left")
     )
 """,
     "models/intermediate/features/int_order_customer_features.py": """
-from selectjoin import Query, model
+from selectjoin import model, ref
+
+from ....components.features import loyalty_adjusted_amount
 
 
-@model(layer="features", grain="order_id")
-def build(ctx):
-    return Query.from_(ctx.ref("int_orders_customers")).derive(
-        **ctx.component("components.features", "loyalty_features")()
-    )
+@model(grain="order_id")
+def build():
+    orders = ref("int_orders_customers")
+    return orders.derive(loyalty_adjusted_amount=loyalty_adjusted_amount(orders))
 """,
     "models/marts/mart_customer_revenue.py": """
-from selectjoin import Query, model
+from selectjoin import count, model, ref, select
 from selectjoin import functions as fn
 
 
-@model(layer="marts", grain="customer_id")
-def build(ctx):
+@model(grain="customer_id")
+def build():
+    orders = ref("int_order_customer_features")
     return (
-        Query.from_(ctx.ref("int_order_customer_features"))
-        .where("is_completed")
-        .aggregate(
-            by=("customer_id", "customer_name"),
-            order_count=fn.count(),
-            net_revenue=fn.sum(fn.col("net_amount")),
-            loyalty_adjusted_revenue=fn.sum(fn.col("loyalty_adjusted_amount")),
+        select(
+            orders.customer_id,
+            orders.customer_name,
+            count().as_("order_count"),
+            fn.sum(orders.net_amount).as_("net_revenue"),
+            fn.sum(orders.loyalty_adjusted_amount).as_("loyalty_adjusted_revenue"),
         )
+        .from_(orders)
+        .where(orders.is_completed)
+        .group_by(orders.customer_id, orders.customer_name)
     )
 """,
     "README.md": """

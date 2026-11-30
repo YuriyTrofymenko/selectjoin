@@ -44,7 +44,7 @@ def test_output_files_are_not_overwritten_and_all_preflight(tmp_path, capsys):
     assert "already exists" in capsys.readouterr().err
     assert main([*args, "--force"]) == 0
     assert len(list(output.glob("*.sql"))) == 5
-    assert "total_revenue >= 1000" in existing.read_text()
+    assert '"total_revenue" >= 1000' in existing.read_text()
 
 
 def test_init_preserves_existing_files(tmp_path, capsys):
@@ -80,7 +80,7 @@ def test_real_module_entrypoint_in_another_directory(tmp_path):
         text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert 'SUM(orders.amount) AS "total_revenue"' in result.stdout
+    assert 'SUM("completed_orders"."amount") AS "total_revenue"' in result.stdout
 
 
 def test_invalid_output_dialect_fails_without_writing(tmp_path, capsys):
@@ -105,12 +105,29 @@ def test_invalid_output_dialect_fails_without_writing(tmp_path, capsys):
     assert not output.exists()
 
 
-def test_minimal_init_defaults_to_one_source_and_runnable_build(tmp_path, capsys):
+def test_default_init_has_a_model_and_short_next_steps(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert main(["init", "first_project"]) == 0
+    message = capsys.readouterr().out
+    # Next steps use the path as typed, not a long absolute one.
+    assert message == (
+        "Created project: first_project\n"
+        "Next:\n"
+        "  cd first_project\n"
+        "  selectjoin check\n"
+        "  selectjoin compile stg_orders\n"
+    )
+    project = Project.load(tmp_path / "first_project")
+    assert set(project.units) == {"orders", "stg_orders"}
+    assert main(["init", "x", "--bare", "--template", "layers"]) == 1
+    assert "--bare applies to the minimal starter" in capsys.readouterr().err
+
+
+def test_bare_init_has_one_source_and_runnable_build(tmp_path, capsys):
     root = tmp_path / "minimal"
-    assert main(["init", str(root)]) == 0
+    assert main(["init", str(root), "--bare"]) == 0
     message = capsys.readouterr().out
     assert "selectjoin compile orders" in message
-    assert "build.py" in message
     project = Project.load(root)
     assert list(project.units) == ["orders"]
     assert not project.models()
@@ -243,7 +260,7 @@ def test_check_json_reports_success_and_located_errors(tmp_path, capsys):
     }
 
     model = root / "models" / "completed_orders.py"
-    model.write_text(model.read_text().replace('ctx.ref("orders")', 'ctx.ref("ordrs")'))
+    _edit(model, 'source("orders")', 'source("ordrs")')
     assert main(["check", "--json", "--project", str(root)]) == 1
     captured = capsys.readouterr()
     result = json.loads(captured.out)

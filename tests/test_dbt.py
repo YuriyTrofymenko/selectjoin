@@ -175,8 +175,8 @@ def _described_project(tmp_path):
     mart = root / "models" / "marts" / "mart_customer_revenue.py"
     mart.write_text(
         mart.read_text().replace(
-            '@model(layer="marts", grain="customer_id")',
-            '@model(layer="marts", grain="customer_id", description="Revenue per customer.", '
+            '@model(grain="customer_id")',
+            '@model(grain="customer_id", description="Revenue per customer.", '
             'column_descriptions={"net_revenue": "Revenue after \\"order\\" discounts."})',
         )
     )

@@ -3,12 +3,108 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SelectJoin · Lineage</title>
 <style>
-:root{font:15px/1.5 system-ui,sans-serif;color:#172c28;background:#f5f7f6;--accent:#176b54;--line:#dce5e0}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0}header{padding:18px 26px;background:white;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:18px}h1{font-size:21px;margin:0}header p{margin:0;color:#65746e;flex:1}button,select,input{font:inherit;border:1px solid #bdcdc4;border-radius:6px;background:white;color:inherit;padding:8px 12px}button{cursor:pointer}button:hover{background:#e8f3ed}button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #70bfa4;outline-offset:2px}.layout{display:grid;grid-template-columns:260px minmax(0,1fr);min-height:calc(100vh - 83px)}aside{background:white;border-right:1px solid var(--line);padding:20px}input{width:100%;margin-bottom:15px}#models{display:grid;gap:6px}#models button{text-align:left;border:0;padding:10px;font-size:14px;overflow-wrap:anywhere}#models button[aria-current=true]{background:#e5f2ec;color:#145b46}small{display:block;color:#687a71}main{padding:24px;min-width:0}.toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}.toolbar label{display:flex;gap:8px;align-items:center}h2{font-size:19px;margin:0 0 4px}.muted{color:#687a71}.panel{background:white;border:1px solid var(--line);border-radius:9px;margin-bottom:20px;padding:18px}#graph{overflow:auto;height:420px;min-height:230px;touch-action:pan-x pan-y}#graph svg{display:block;user-select:none}.graph-node{cursor:pointer}.graph-node:focus{outline:none}.graph-node:focus rect{stroke-width:3;stroke:#176b54}svg text{font:13px system-ui,sans-serif;fill:#213d31}#summary{display:flex;gap:22px;flex-wrap:wrap;margin:14px 0}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px 12px;border-bottom:1px solid #e4ebe7}th{font-weight:600;color:#557366}pre{overflow:auto;white-space:pre;margin:12px 0 0;font-size:13px;line-height:1.6;background:#f7f9f8;padding:16px;border-radius:6px}#error{background:#fff0eb;color:#82381f;padding:12px 26px}#error[hidden]{display:none}a{color:var(--accent)}.links{display:flex;gap:10px;flex-wrap:wrap}.links button{padding:5px 10px}.detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}.table-scroll{overflow:auto}#empty{padding:12px;color:#687a71}@media(max-width:760px){header{padding:14px;flex-wrap:wrap}header p{flex-basis:100%;order:3;font-size:14px}.layout{grid-template-columns:1fr}aside{border:0;border-bottom:1px solid var(--line);padding:14px}#models{display:flex;overflow:auto}#models button{white-space:nowrap;min-width:max-content}input{margin:0 0 8px}main{padding:14px}.detail-grid{grid-template-columns:1fr}.toolbar label{width:100%}.toolbar select{max-width:100%}}
-@media(max-width:760px){.layout{grid-template-columns:minmax(0,1fr)}aside{min-width:0}#summary{gap:8px 14px;overflow-wrap:anywhere}h2{overflow-wrap:anywhere}.toolbar>span{min-width:0;overflow-wrap:anywhere}.links button{max-width:100%;overflow-wrap:anywhere}}
-header h1{line-height:1;flex-shrink:0}header h1 img{display:block;width:139px;height:28px}
-#models-note{font-size:14px;margin:8px 0;color:#687a71}#graph-note{flex:1}#graph{cursor:grab}#graph:active{cursor:grabbing}
+/* Design tokens: a copy of the SelectJoin design system (the website's tokens.css).
+   Light by default, dark when the system asks for it. Keep the names in step. */
+:root{
+  --sj-bg:#f2f2f8;--sj-bg-1:#e9e9f2;--sj-bg-2:#ffffff;--sj-fg:20 18 48;
+  --sj-line:rgb(var(--sj-fg)/.13);--sj-line-2:rgb(var(--sj-fg)/.24);
+  --sj-strong:#07070d;--sj-text:#0e0e16;--sj-text-2:#262633;--sj-muted:#4a4a5b;--sj-dim:#6c6c7e;
+  --sj-purple:#5a38c9;--sj-blue:#1f55cc;--sj-pink:#a63f9c;
+  --sj-accent-soft:rgba(90,56,201,.12);--sj-accent-line:rgba(90,56,201,.5);
+  --sj-danger:#b8242f;--sj-danger-soft:rgba(184,36,47,.08);--sj-danger-line:rgba(184,36,47,.4);
+  --sj-inset:rgba(20,18,48,.045);
+  --sj-elev:0 1px 2px rgba(20,18,48,.06),0 26px 50px -30px rgba(40,30,90,.34);
+  --sj-r-xs:6px;--sj-r-sm:8px;--sj-r-md:12px;--sj-r-lg:18px;
+  --sj-fs-1:.68rem;--sj-fs-2:.74rem;--sj-fs-3:.8rem;--sj-fs-4:.88rem;--sj-fs-5:.95rem;--sj-fs-7:1.12rem;--sj-fs-8:1.25rem;
+  --sj-fast:.15s;
+  --sj-font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --sj-mono:ui-monospace,"SF Mono",Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root{
+  --sj-bg:#07070a;--sj-bg-1:#0b0b10;--sj-bg-2:#101017;--sj-fg:255 255 255;
+  --sj-line:rgb(var(--sj-fg)/.075);--sj-line-2:rgb(var(--sj-fg)/.14);
+  --sj-strong:#fff;--sj-text:#ededf3;--sj-text-2:#c9c9d6;--sj-muted:#9c9cab;--sj-dim:#6a6a7a;
+  --sj-purple:#9478ee;--sj-blue:#5d8ff5;--sj-pink:#d990d2;
+  --sj-accent-soft:rgba(148,120,238,.14);--sj-accent-line:rgba(148,120,238,.45);
+  --sj-danger:#f0787c;--sj-danger-soft:rgba(240,120,124,.09);--sj-danger-line:rgba(240,120,124,.35);
+  --sj-inset:rgba(0,0,0,.24);
+  --sj-elev:inset 0 1px 0 rgba(255,255,255,.06),0 24px 48px -32px rgba(0,0,0,.7);
+  color-scheme:dark;
+}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html{font:15px/1.5 var(--sj-font);color:var(--sj-text);background:var(--sj-bg);-webkit-font-smoothing:antialiased}
+body{margin:0}
+:focus-visible{outline:2px solid var(--sj-purple);outline-offset:2px;border-radius:var(--sj-r-xs)}
+a{color:var(--sj-purple)}
+/* Header */
+header{display:flex;align-items:center;gap:16px;padding:12px 20px;background:var(--sj-bg-1);border-bottom:1px solid var(--sj-line)}
+h1{display:flex;align-items:center;gap:9px;margin:0;font-size:var(--sj-fs-7);font-weight:600;letter-spacing:-.03em;line-height:1;flex-shrink:0}
+h1 svg{width:26px;height:26px}h1 b{font-weight:600;color:var(--sj-purple)}
+header p{flex:1;margin:0;font:400 var(--sj-fs-2)/1.4 var(--sj-mono);color:var(--sj-muted)}
+/* Buttons and fields */
+button,select,input{font:400 var(--sj-fs-4)/1 var(--sj-font);color:inherit;height:36px;padding:0 12px;border:1px solid var(--sj-line-2);border-radius:var(--sj-r-md);background:var(--sj-bg-2);transition:border-color var(--sj-fast),background var(--sj-fast),color var(--sj-fast)}
+button{cursor:pointer}
+button:hover,select:hover,input:hover{border-color:var(--sj-accent-line)}
+button:disabled{opacity:.5;cursor:default}
+input{width:100%;margin-bottom:12px}input::placeholder{color:var(--sj-dim)}
+input:focus-visible,select:focus-visible{outline:none;border-color:var(--sj-purple);box-shadow:0 0 0 3px var(--sj-accent-soft)}
+/* Layout */
+.layout{display:grid;grid-template-columns:272px minmax(0,1fr);min-height:calc(100vh - 51px)}
+aside{padding:16px 12px;background:var(--sj-bg-1);border-right:1px solid var(--sj-line)}
+aside>label{display:block;margin:0 4px 8px;font:500 var(--sj-fs-1)/1 var(--sj-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--sj-dim)}
+#models{display:grid;gap:2px}
+#models button{height:auto;padding:8px 10px;border:0;border-radius:var(--sj-r-sm);background:none;text-align:left;font:400 var(--sj-fs-3)/1.3 var(--sj-mono);color:var(--sj-text-2);overflow-wrap:anywhere}
+#models button:hover{background:rgb(var(--sj-fg)/.045);color:var(--sj-text)}
+#models button[aria-current=true]{background:var(--sj-accent-soft);color:var(--sj-strong)}
+small{display:block;margin-top:2px;font-size:var(--sj-fs-1);color:var(--sj-dim)}
+#models-note{margin:10px 4px;font-size:var(--sj-fs-3);color:var(--sj-muted)}
+#empty{padding:12px 4px;font-size:var(--sj-fs-4);color:var(--sj-muted)}
+main{padding:24px;min-width:0}
+h2{margin:0 0 4px;font-size:var(--sj-fs-8);font-weight:600;letter-spacing:-.02em}
+.muted{color:var(--sj-muted)}
+#summary{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 16px}
+#summary span{padding:4px 9px;border:1px solid var(--sj-line);border-radius:var(--sj-r-xs);font:400 var(--sj-fs-2)/1.3 var(--sj-mono);color:var(--sj-muted)}
+.toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.toolbar label{display:flex;gap:8px;align-items:center;font-size:var(--sj-fs-4);color:var(--sj-muted)}
+#zoom-level{font:400 var(--sj-fs-2)/1 var(--sj-mono);color:var(--sj-muted)}
+#graph-note{flex:1;font-size:var(--sj-fs-3)}
+/* Panels */
+.panel{margin-bottom:16px;padding:18px;border:1px solid var(--sj-line);border-radius:var(--sj-r-lg);background:var(--sj-bg-2);box-shadow:var(--sj-elev)}
+.detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.links{display:flex;gap:8px;flex-wrap:wrap}
+.links button{height:28px;padding:0 10px;border-radius:var(--sj-r-sm);font:400 var(--sj-fs-2)/1 var(--sj-mono)}
+/* Graph */
+#graph{height:420px;min-height:230px;overflow:auto;touch-action:pan-x pan-y;cursor:grab}
+#graph:active{cursor:grabbing}
+#graph svg{display:block;user-select:none}
+.graph-node{cursor:pointer}.graph-node:focus{outline:none}
+.graph-rect{fill:var(--sj-bg-2);stroke:var(--sj-line-2)}
+.graph-rect.current{fill:var(--sj-accent-soft);stroke:var(--sj-purple)}
+.graph-node:hover .graph-rect,.graph-node:focus .graph-rect{stroke:var(--sj-purple);stroke-width:2}
+.graph-edge{fill:none;stroke:var(--sj-line-2);stroke-width:1.5}
+.graph-arrow{fill:var(--sj-dim)}
+svg text{font:12px var(--sj-mono);fill:var(--sj-text)}
+/* Tables and code */
+.table-scroll{overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:var(--sj-fs-4)}
+th{padding:8px 12px;text-align:left;font:500 var(--sj-fs-1)/1.2 var(--sj-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--sj-dim);background:var(--sj-inset)}
+td{padding:8px 12px;border-top:1px solid var(--sj-line);font-family:var(--sj-mono);font-size:var(--sj-fs-3);color:var(--sj-text-2)}
+pre{margin:12px 0 0;padding:16px;overflow:auto;white-space:pre;border-radius:var(--sj-r-md);background:var(--sj-inset);font:400 var(--sj-fs-3)/1.7 var(--sj-mono);color:var(--sj-text-2)}
+/* Errors */
+#error{padding:12px 20px;border-bottom:1px solid var(--sj-danger-line);background:var(--sj-danger-soft);color:var(--sj-danger);font-size:var(--sj-fs-4)}
+@media(max-width:760px){
+  header{flex-wrap:wrap;padding:12px 14px}header p{flex-basis:100%;order:3}
+  .layout{grid-template-columns:minmax(0,1fr)}
+  aside{min-width:0;border-right:0;border-bottom:1px solid var(--sj-line)}
+  #models{display:flex;overflow:auto}#models button{white-space:nowrap;min-width:max-content}
+  main{padding:14px}.detail-grid{grid-template-columns:1fr}
+  .toolbar label{width:100%}.toolbar select{max-width:100%}
+  #summary{overflow-wrap:anywhere}h2{overflow-wrap:anywhere}
+  .toolbar>span{min-width:0;overflow-wrap:anywhere}.links button{max-width:100%;overflow-wrap:anywhere}
+}
 </style>
-<header><h1><img src="/logo.svg" alt="SelectJoin" width="139" height="28"></h1><p>Discover model and column lineage · local project</p><button id="reload">Reload project</button></header>
+<header><h1 aria-label="SelectJoin"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><defs><linearGradient id="sj-mark" x1="2" y1="0" x2="30" y2="0" gradientUnits="userSpaceOnUse"><stop stop-color="#9478EE"/><stop offset=".55" stop-color="#5D8FF5"/><stop offset="1" stop-color="#D990D2"/></linearGradient></defs><circle cx="11.5" cy="16" r="9.4" stroke="url(#sj-mark)" stroke-width="2.2"/><circle cx="20.5" cy="16" r="9.4" stroke="url(#sj-mark)" stroke-width="2.2"/><path d="M16 7.75a9.4 9.4 0 0 1 0 16.5a9.4 9.4 0 0 1 0-16.5Z" fill="url(#sj-mark)"/></svg><span>select<b>join</b></span></h1><p>Discover model and column lineage · local project</p><button id="reload">Reload project</button></header>
 <div id="error" role="alert" hidden></div>
 <div class="layout"><aside><label for="search">Find a model or source</label><input id="search" type="search" placeholder="Search names or layers"><nav id="models" aria-label="Models and sources"></nav><p id="models-note"></p><div id="empty" hidden>No matching models. Clear the search to see all models.</div></aside>
 <main><h2 id="title">Loading project…</h2><div id="summary"></div>
@@ -162,15 +258,15 @@ async function draw() {
     }
     const defs = element('defs', {}), marker = document.createElementNS(ns, 'marker'); marker.id = 'arrow';
     for (const [key, value] of Object.entries({viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:6,markerHeight:6,orient:'auto-start-reverse'})) marker.setAttribute(key, value);
-    const triangle = document.createElementNS(ns, 'path'); triangle.setAttribute('d','M 0 0 L 10 5 L 0 10 z'); triangle.setAttribute('fill','#9aafa2'); marker.append(triangle); defs.append(marker);
+    const triangle = document.createElementNS(ns, 'path'); triangle.setAttribute('d','M 0 0 L 10 5 L 0 10 z'); triangle.setAttribute('class','graph-arrow'); marker.append(triangle); defs.append(marker);
     for (const edge of edges) {
       const a = positions[edge.from], b = positions[edge.to]; if (!a || !b) continue;
-      element('path', {d:`M ${a.x+218} ${a.y+25} C ${a.x+235} ${a.y+25}, ${b.x-17} ${b.y+25}, ${b.x} ${b.y+25}`,fill:'none',stroke:'#9aafa2','stroke-width':1.5,'marker-end':'url(#arrow)'});
+      element('path', {d:`M ${a.x+218} ${a.y+25} C ${a.x+235} ${a.y+25}, ${b.x-17} ${b.y+25}, ${b.x} ${b.y+25}`,class:'graph-edge','marker-end':'url(#arrow)'});
     }
     for (const node of nodes) {
       const p = positions[node.name], group = element('g', {class:'graph-node',tabindex:node.model?0:-1,role:node.model?'button':'img','aria-label':node.name});
       const rect = document.createElementNS(ns, 'rect');
-      for (const [key, value] of Object.entries({x:p.x,y:p.y,width:218,height:50,rx:7,fill:node.model===model?'#e1f0e8':'#f8faf9',stroke:node.model===model?'#176b54':'#cfdbd3'})) rect.setAttribute(key,value);
+      for (const [key, value] of Object.entries({x:p.x,y:p.y,width:218,height:50,rx:9,class:node.model===model?'graph-rect current':'graph-rect'})) rect.setAttribute(key,value);
       group.append(rect); const title = document.createElementNS(ns,'title'); title.textContent=node.name; group.append(title);
       const label = document.createElementNS(ns,'text'); label.setAttribute('x',p.x+10); label.setAttribute('y',p.y+29); label.textContent=node.name.length>27?node.name.slice(0,25)+'…':node.name; group.append(label);
       group.onclick = () => { if (!dragged && node.model) choose(node.model, mode === 'columns' ? node.name.slice(node.model.length + 1) : undefined); };

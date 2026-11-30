@@ -5,6 +5,8 @@ import importlib
 import importlib.abc
 import importlib.machinery
 import importlib.util
+import json
+import keyword
 import re
 import sys
 import tomllib
@@ -494,18 +496,34 @@ class Project(ScriptableProject):
             raise SelectJoinError("grain must contain non-empty output column names.")
         factory = "source" if self.unit(upstream).kind == "source" else "ref"
         columns = self._analysis[upstream]["columns"]
+        from .sql_api import Table
+
+        def reference(column):
+            # Attribute access reads best; fall back to item access for names that
+            # are not identifiers or would shadow a method such as `count`.
+            plain = column.isidentifier() and not keyword.iskeyword(column)
+            if plain and not column.startswith("_") and not hasattr(Table, column):
+                return f"inputs.{column}"
+            return f"inputs.c[{json.dumps(column)}]"
+
         outputs = (
-            ",\n".join(f"        inputs.c[{column!r}]" for column in columns)
+            "".join(f"        {reference(column)},\n" for column in columns)
             if columns
-            else '        "*"'
+            else '        "*",\n'
         )
+        keys = (
+            json.dumps(grain[0])
+            if len(grain) == 1
+            else "(" + ", ".join(map(json.dumps, grain)) + ")"
+        )
+        decorator = f"@model(grain={keys})" if grain else "@model"
         content = (
             f"from selectjoin import model, {factory}, select\n\n\n"
-            f"@model(name={name!r}, layer={layer!r}, grain={grain!r})\n"
+            f"{decorator}\n"
             "def build():\n"
-            f"    {settings.description!r}\n"
-            f"    inputs = {factory}({upstream!r})\n"
-            f"    return select(\n{outputs},\n    ).from_(inputs)\n"
+            f"    # {settings.description}\n"
+            f"    inputs = {factory}({json.dumps(upstream)})\n"
+            f"    return select(\n{outputs}    ).from_(inputs)\n"
         )
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")

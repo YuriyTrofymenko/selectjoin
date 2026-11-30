@@ -3,6 +3,7 @@ from sqlglot import exp
 
 from selectjoin import Context, Project, Query, SelectJoinError, column, literal, select
 from selectjoin import functions as fn
+from selectjoin.api import reference_name
 from selectjoin.starter import init_project
 
 
@@ -118,7 +119,8 @@ def test_starter_components_return_correct_qualified_columns(tmp_path):
     project = Project.load(init_project(tmp_path / "shop", template="shop"))
     revenue = project.units["customer_revenue"].query
     predicate = revenue.find(exp.Case).args["ifs"][0].this
-    assert predicate.this.table == "orders"
+    # The component receives the upstream model and qualifies columns with it.
+    assert predicate.this.table == reference_name("completed_orders")
     assert predicate.this.name == "amount"
     assert predicate.expression.to_py() == 100
     assert project.units["customer_revenue"].dependencies == {"customers", "completed_orders"}

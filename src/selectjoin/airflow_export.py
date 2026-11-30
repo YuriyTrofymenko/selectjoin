@@ -75,7 +75,15 @@ def stacked_query(project, name, *, dialect, schema=None):
         relation = _relation(project, unit, schema)
         for part in ("this", "db", "catalog"):
             table.set(part, relation.args.get(part))
-    return cte_query(query), sorted(upstream)
+    result = cte_query(query)
+    # cte_query drops an alias that repeats the table name, but columns are qualified
+    # with the model's quoted name. Keep the alias so "model"."column" always resolves,
+    # whatever schema the table is in and however the warehouse folds unquoted names.
+    built = {_relation(project, unit, schema).name for unit in upstream}
+    for table in result.find_all(exp.Table):
+        if table.name in built and not table.alias:
+            table.set("alias", exp.TableAlias(this=exp.to_identifier(table.name, quoted=True)))
+    return result, sorted(upstream)
 
 
 def _statement(project, name, *, dialect, schema):

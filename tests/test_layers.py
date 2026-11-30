@@ -221,3 +221,44 @@ def test_latest_per_key_ranks_then_filters_and_hides_rank_column():
 def test_cleaning_expression_helpers():
     assert fn.cast(fn.col("amount"), "DECIMAL(18, 2)").sql() == "CAST(amount AS DECIMAL(18, 2))"
     assert fn.lower(fn.trim(fn.col("status"))).sql() == "LOWER(TRIM(status))"
+
+
+def test_new_model_scaffold_uses_the_recommended_style(tmp_path):
+    project = Project.load(init_project(tmp_path / "layers", template="layers"))
+    _, single = project.new_model(
+        "order_flags", layer="enrich", upstream="stg_orders", grain="order_id"
+    )
+    text = single.read_text()
+    assert text.startswith(
+        'from selectjoin import model, ref, select\n\n\n@model(grain="order_id")\n'
+    )
+    assert "def build():\n" in text and 'inputs = ref("stg_orders")' in text
+    assert "        inputs.order_id,\n" in text and ".from_(inputs)" in text
+    assert "'" not in text and "ctx" not in text and "name=" not in text
+
+    _, composite = project.new_model(
+        "customer_days", layer="marts", upstream="customers", grain=("customer_id", "name")
+    )
+    text = composite.read_text()
+    assert '@model(grain=("customer_id", "name"))' in text
+    assert 'inputs = source("customers")' in text
+    assert "inputs.name," in text
+    # The scaffolds are valid models as written.
+    reloaded = Project.load(project.root)
+    assert reloaded.unit("int_order_flags").layer == "enrich"
+    assert reloaded.unit("mart_customer_days").grain == ("customer_id", "name")
+
+
+def test_starters_match_the_examples_and_avoid_the_older_style(tmp_path):
+    from pathlib import Path
+
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    for template in ("layers", "shop"):
+        root = init_project(tmp_path / template, template=template)
+        for file in sorted(root.rglob("*.py")):
+            relative = file.relative_to(root)
+            text = file.read_text()
+            assert not text.startswith("\n"), relative
+            assert "ctx" not in text and "Query.from_" not in text, relative
+            assert "def build(" not in text or "def build()" in text or "def build(project)" in text
+            assert text == (examples / template / relative).read_text(), relative

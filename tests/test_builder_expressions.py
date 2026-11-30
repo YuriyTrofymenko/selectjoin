@@ -425,3 +425,22 @@ def test_pivot_unpivot_and_recursive_outputs_compose_with_models():
             orders().pivot(by="status", values=["complete"], n=value).sql(dialect="duckdb")
     with pytest.raises(SelectJoinError, match="literal"):
         orders().pivot(by="status", values=[fn.col("other")], n=fn.count())
+
+
+def test_python_grouping_survives_into_sql():
+    from selectjoin import column
+
+    a, b, c = column("a"), column("b"), column("c")
+    cases = {
+        a * (1 - b): "a * (1 - b)",
+        (a - b) * c: "(a - b) * c",
+        a - (b - c): "a - (b - c)",
+        a / (b * c): "a / (b * c)",
+        1 - (a + b): "1 - (a + b)",
+        -(a - b): "-(a - b)",
+        # Grouping that SQL would apply anyway is not written out.
+        a - b - c: "a - b - c",
+    }
+    for expression, expected in cases.items():
+        assert expression.sql(dialect="duckdb") == expected
+    assert (~((a > 1) & (b > 2))).sql(dialect="duckdb") == "NOT ((a > 1) AND (b > 2))"

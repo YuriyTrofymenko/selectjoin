@@ -18,8 +18,8 @@ def _break_mart(root):
         path.read_text()
         .replace('grain="customer_id"', 'grain=("customer_id", "customer_name")')
         .replace(
-            'loyalty_adjusted_revenue=fn.sum(fn.col("loyalty_adjusted_amount")),',
-            'gross_revenue=fn.sum(fn.col("net_amount")),',
+            'fn.sum(orders.loyalty_adjusted_amount).as_("loyalty_adjusted_revenue"),',
+            'fn.sum(orders.net_amount).as_("gross_revenue"),',
         )
     )
 
