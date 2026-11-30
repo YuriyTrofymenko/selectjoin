@@ -12,7 +12,64 @@ from sqlglot import exp, parse
 
 
 class SelectJoinError(ValueError):
-    """An actionable project or compilation error."""
+    """An actionable project or compilation error.
+
+    Errors that belong to a place in the project carry it as data (file, line,
+    suggestion), so tools do not have to parse the message.
+    """
+
+    file: str | None = None
+    line: int | None = None
+    suggestion: str | None = None
+
+    @classmethod
+    def at(cls, message, *, file, line=None, unit=None, suggestion=None):
+        """Build an error that names where it happened: file[:line] (unit): message."""
+        location = f"{file}:{line}" if line else str(file)
+        text = f"{location}{f' ({unit})' if unit else ''}: {message}"
+        if suggestion and "Did you mean" not in text:
+            text += f" Did you mean '{suggestion}'?"
+        error = cls(text)
+        error.file, error.line, error.suggestion = str(file), line, suggestion
+        return error
+
+    @property
+    def located(self) -> bool:
+        return self.file is not None
+
+
+class SelectJoinErrors(SelectJoinError):
+    """Several independent problems found in one pass over a project."""
+
+    def __init__(self, errors):
+        self.errors = list(errors)
+        lines = [f"{len(self.errors)} problems found."]
+        lines += [f"  {index}. {error}" for index, error in enumerate(self.errors, 1)]
+        super().__init__("\n".join(lines))
+        first = self.errors[0]
+        self.file, self.line, self.suggestion = first.file, first.line, first.suggestion
+
+
+def combine(errors):
+    """One error as it is; several as a single numbered report."""
+    return errors[0] if len(errors) == 1 else SelectJoinErrors(errors)
+
+
+def closest(name, candidates):
+    """The most similar known name, for a 'Did you mean' hint."""
+    from difflib import get_close_matches
+
+    matches = get_close_matches(name, sorted(candidates), n=1)
+    return matches[0] if matches else None
+
+
+def unknown_unit(owner, name, known):
+    """A reference to a unit that does not exist, with the nearest real name."""
+    suggestion = closest(name, known)
+    hint = f" Did you mean '{suggestion}'?" if suggestion else ""
+    error = SelectJoinError(f"'{owner}' references unknown unit '{name}'.{hint}")
+    error.suggestion = suggestion
+    return error
 
 
 @dataclass(frozen=True)

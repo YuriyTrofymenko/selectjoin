@@ -431,8 +431,8 @@ one safely, moving repeated logic into a component, and tracing a column.
 `selectjoin skills --write` installs them into `.claude/skills/`.
 
 `list`, `layers`, `inspect`, `deps`, `checks`, and `check` accept `--json`; `lineage`
-always prints JSON. `check --json` exits 1 on failure and reports `error.file`,
-`error.line`, and `error.suggestion` when the message contains them.
+always prints JSON. `check --json` exits 1 on failure and lists every problem it found
+under `errors`, each with `file`, `line`, and `suggestion` when they are known.
 
 ## Generate materialization SQL
 

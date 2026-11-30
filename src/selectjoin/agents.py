@@ -21,8 +21,9 @@ and never runs SQL, so every command below is safe to run and needs no credentia
 3. Edit the Python files. `selectjoin new <name> --layer <layer> --from <upstream>`
    scaffolds a model in the right folder with the right prefix.
 4. `selectjoin check --json` validates the whole project offline. Exit code 0 and
-   `"ok": true` mean every unit compiles. On failure, `error.file`, `error.line`,
-   and `error.suggestion` say where to look.
+   `"ok": true` mean every unit compiles. On failure, `errors` lists every
+   problem found, each with `file`, `line`, and `suggestion`. A model downstream
+   of a broken one is only analyzed once the upstream model is fixed.
 5. `selectjoin compile <name>` prints the final SQL so the change can be reviewed.
 
 Repeat steps 3 and 4 until the check passes. Do not report a change as done
@@ -71,15 +72,28 @@ _LOCATION = re.compile(r"(?<![\w./-])([\w./-]+\.(?:py|toml|json))(?::(\d+))?")
 _SUGGESTION = re.compile(r"Did you mean '([^']+)'\?")
 
 
-def diagnostic(message: str) -> dict:
-    """Split an error message into the fields an agent acts on."""
+def diagnostic(error) -> dict:
+    """The fields an agent acts on: message, file, line, and suggestion.
+
+    Uses the location the error carries; for an error without one, falls back to
+    reading a file name and a 'Did you mean' hint out of the message.
+    """
+    message = str(error)
+    if getattr(error, "located", False):
+        return {
+            "message": message,
+            "file": error.file,
+            "line": error.line,
+            "suggestion": error.suggestion,
+        }
     location = _LOCATION.search(message)
     suggestion = _SUGGESTION.search(message)
     return {
         "message": message,
         "file": location.group(1) if location else None,
         "line": int(location.group(2)) if location and location.group(2) else None,
-        "suggestion": suggestion.group(1) if suggestion else None,
+        "suggestion": getattr(error, "suggestion", None)
+        or (suggestion.group(1) if suggestion else None),
     }
 
 

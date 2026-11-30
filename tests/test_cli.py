@@ -315,3 +315,78 @@ def test_skills_list_and_install_into_the_project(tmp_path, capsys):
     assert (root / "agents" / "selectjoin-trace-column" / "SKILL.md").is_file()
     # Installing skills does not disturb the project.
     assert main(["check", "--project", str(root)]) == 0
+
+
+def _edit(path, old, new):
+    text = path.read_text()
+    assert old in text
+    path.write_text(text.replace(old, new))
+
+
+def test_errors_name_one_location_and_suggest_the_nearest_name(tmp_path, capsys):
+    root = init_project(tmp_path / "layers", template="layers")
+    customers = root / "models" / "staging" / "stg_customers.py"
+    _edit(customers, "normalized.customer_name.asc()", "normalized.customer_nam.asc()")
+
+    # The typo is three models upstream of the mart, but only its own file is named.
+    assert main(["check", "--project", str(root)]) == 1
+    message = capsys.readouterr().err.strip()
+    assert message.startswith("Error: models/staging/stg_customers.py:")
+    assert message.count(".py") == 1 and "Line:" not in message
+    # The intended name is an alias the model defines, not an upstream column.
+    assert message.endswith("Did you mean 'customer_name'?")
+
+    assert main(["check", "--json", "--project", str(root)]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["error"]["file"] == "models/staging/stg_customers.py"
+    assert isinstance(report["error"]["line"], int)
+    assert report["error"]["suggestion"] == "customer_name"
+    assert report["errors"] == [report["error"]]
+
+
+def test_check_reports_every_independent_problem_in_one_run(tmp_path, capsys):
+    root = init_project(tmp_path / "layers", template="layers")
+    staging = root / "models" / "staging"
+    _edit(staging / "stg_customers.py", "normalized.customer_name.asc()", "normalized.nope.asc()")
+    _edit(staging / "stg_archived_orders.py", 'grain="order_id"', 'grain="order_idd"')
+
+    assert main(["check", "--project", str(root)]) == 1
+    message = capsys.readouterr().err
+    assert message.startswith("Error: 2 problems found.\n  1. ")
+    assert "stg_archived_orders.py" in message and "stg_customers.py" in message
+    # Models downstream of a broken one repeat its error, which is reported once.
+    assert message.count("\n  ") == 2
+
+    assert main(["check", "--json", "--project", str(root)]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert sorted(error["file"] for error in report["errors"]) == [
+        "models/staging/stg_archived_orders.py",
+        "models/staging/stg_customers.py",
+    ]
+    assert report["error"] == report["errors"][0]
+
+
+def test_unknown_names_and_unreadable_files_are_explained(tmp_path, capsys):
+    root = init_project(tmp_path / "layers", template="layers")
+    mart = root / "models" / "marts" / "mart_customer_revenue.py"
+    assert main(["compile", "mart_customer_revenu", "--project", str(root)]) == 1
+    assert "Did you mean 'mart_customer_revenue'?" in capsys.readouterr().err
+    assert main(["compile", "zzz", "--project", str(root)]) == 1
+    assert "Use 'selectjoin list'." in capsys.readouterr().err
+
+    _edit(mart, '"int_order_customer_features"', '"int_order_customer_feature"')
+    assert main(["check", "--json", "--project", str(root)]) == 1
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error["file"] == "models/marts/mart_customer_revenue.py"
+    assert error["suggestion"] == "int_order_customer_features"
+    _edit(mart, '"int_order_customer_feature"', '"int_order_customer_features"')
+
+    # Two files that cannot be imported are both reported, with the syntax error's line.
+    orders = root / "models" / "staging" / "stg_orders.py"
+    orders.write_text(orders.read_text() + "\ndef broken(:\n")
+    mart.write_text(mart.read_text() + "\nimport no_such_module\n")
+    assert main(["check", "--project", str(root)]) == 1
+    message = capsys.readouterr().err
+    assert "2 problems found." in message
+    assert "No module named 'no_such_module'" in message
+    assert "stg_orders.py:" in message and "Python syntax error" in message

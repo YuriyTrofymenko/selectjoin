@@ -1,6 +1,6 @@
 """Offline contracts and column lineage over SQLGlot expression trees."""
 
-from difflib import get_close_matches
+import re
 from pathlib import Path
 
 from sqlglot import exp
@@ -9,7 +9,7 @@ from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import traverse_scope
 
-from .api import SelectJoinError, reference_name
+from .api import SelectJoinError, closest, reference_name
 from .contracts import declared_schema
 
 
@@ -154,26 +154,33 @@ def analyze(project, *, names=None, previous=None):
                 "query": typed,
             }
         except Exception as error:
-            message = str(error)
-            location = str(unit.path.relative_to(project.root))
+            if isinstance(error, SelectJoinError) and error.located:
+                raise  # already says where; do not wrap it again
+            # SQLGlot reports positions in generated SQL, which mean nothing to the author.
+            message = re.sub(r"\s*Line: \d+, Col: \d+", "", str(error)).strip()
+            file, line, suggestion = unit.path.relative_to(project.root), None, None
             available = {key for schema in schemas.values() for key in schema}
-            for col in unit.query.find_all(exp.Column):
+            columns = list(unit.query.find_all(exp.Column))
+            for col in columns:
                 if col.name not in available and col.name in message:
                     source = col.meta.get("selectjoin_location")
                     if source:
                         path, line = source
                         path = Path(path)
-                        shown = (
+                        file = (
                             path.relative_to(project.root)
                             if path.is_relative_to(project.root)
                             else path
                         )
-                        location = f"{shown}:{line}"
-                    matches = get_close_matches(col.name, available, n=1)
-                    if matches:
-                        message += f" Did you mean '{matches[0]}'?"
+                    # Names the model defines itself (aliases, other columns) are as
+                    # likely to be what was meant as the upstream columns.
+                    defined = {alias.alias for alias in unit.query.find_all(exp.Alias)}
+                    defined |= {other.name for other in columns if other.name != col.name}
+                    suggestion = closest(col.name, (available | defined) - {col.name, ""})
                     break
-            raise SelectJoinError(f"{location} ({name}): {message}") from error
+            raise SelectJoinError.at(
+                message, file=file, line=line, unit=name, suggestion=suggestion
+            ) from error
     return results
 
 

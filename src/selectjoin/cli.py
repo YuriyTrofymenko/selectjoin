@@ -566,7 +566,13 @@ def main(argv=None) -> int:
         if args.command == "check" and args.json:
             from .agents import diagnostic
 
-            print(json.dumps({"ok": False, "error": diagnostic(str(error))}, indent=2))
+            problems = getattr(error, "errors", [error])
+            report = {
+                "ok": False,
+                "error": diagnostic(problems[0]),
+                "errors": [diagnostic(problem) for problem in problems],
+            }
+            print(json.dumps(report, indent=2))
             return 1
         print(f"Error: {error}", file=sys.stderr)
         return 1

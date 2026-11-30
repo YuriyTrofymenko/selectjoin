@@ -18,7 +18,7 @@ from sqlglot import Dialect, exp
 from sqlglot.errors import ErrorLevel
 from sqlglot.optimizer.scope import traverse_scope
 
-from .api import Definition, SelectJoinError, reference_name
+from .api import Definition, SelectJoinError, closest, combine, reference_name, unknown_unit
 from .checks import Check
 from .layers import Layer, layer_for_file, load_layers
 from .query import Query
@@ -159,6 +159,7 @@ class Project(ScriptableProject):
         from .packages import load_packages
 
         project.externals = load_packages(project, config, root)
+        broken = []
         with project._imports():
             for kind, key in (("source", "sources"), ("model", "models")):
                 directory = config.get(key, key)
@@ -209,7 +210,27 @@ class Project(ScriptableProject):
                             )
                         project._register(name, definition, path=file, layer=layer)
                     except Exception as error:
-                        raise SelectJoinError(f"{file.relative_to(root)}: {error}") from error
+                        # Collect instead of stopping, so every unreadable file is reported.
+                        if isinstance(error, SelectJoinError) and error.located:
+                            broken.append(error)
+                        elif isinstance(error, SyntaxError):
+                            broken.append(
+                                SelectJoinError.at(
+                                    f"Python syntax error: {error.msg}.",
+                                    file=file.relative_to(root),
+                                    line=error.lineno,
+                                )
+                            )
+                        else:
+                            broken.append(
+                                SelectJoinError.at(
+                                    str(error),
+                                    file=file.relative_to(root),
+                                    suggestion=getattr(error, "suggestion", None),
+                                )
+                            )
+            if broken:
+                raise combine(broken)
             if not project._specs:
                 raise SelectJoinError(
                     "No sources or models found. Add a Python file with build(ctx)."
@@ -321,15 +342,17 @@ class Project(ScriptableProject):
         try:
             return self.units[name]
         except KeyError as error:
-            raise SelectJoinError(
-                f"Unknown model or source '{name}'. Use 'selectjoin list'."
-            ) from error
+            suggestion = closest(name, self.units) if isinstance(name, str) else None
+            hint = f" Did you mean '{suggestion}'?" if suggestion else " Use 'selectjoin list'."
+            failure = SelectJoinError(f"Unknown model or source '{name}'.{hint}")
+            failure.suggestion = suggestion
+            raise failure from error
 
     def _validate_graph(self):
         for unit in self.units.values():
             for dependency in sorted(unit.dependencies):
                 if dependency not in self.units:
-                    raise SelectJoinError(f"'{unit.name}' references unknown unit '{dependency}'.")
+                    raise unknown_unit(unit.name, dependency, self.units)
             for table in unit.query.find_all(exp.Table):
                 expected = table.meta.get("selectjoin_expected_kind")
                 reference = table.meta.get("selectjoin_ref")

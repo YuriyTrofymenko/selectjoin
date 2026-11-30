@@ -10,7 +10,16 @@ from types import MappingProxyType
 
 from sqlglot import exp
 
-from .api import Context, Definition, SelectJoinError, building, model, source
+from .api import (
+    Context,
+    Definition,
+    SelectJoinError,
+    building,
+    combine,
+    model,
+    source,
+    unknown_unit,
+)
 from .metadata import MetadataSnapshot, TableMetadata, _snapshot_schema
 from .query import Query
 
@@ -196,8 +205,17 @@ class ScriptableProject:
         candidate._active = []
         candidate._dirty = False
         with candidate._imports():
+            # Keep going after a failure so one run reports every broken unit. A unit
+            # that only fails because something upstream failed repeats that error,
+            # so identical messages are reported once.
+            problems = {}
             for name in sorted(candidate._specs):
-                candidate._evaluate(name)
+                try:
+                    candidate._evaluate(name)
+                except SelectJoinError as error:
+                    problems.setdefault(str(error), error)
+            if problems:
+                raise combine(list(problems.values()))
             candidate._validate_graph()
             from .inspection import analyze
 
@@ -236,7 +254,7 @@ class ScriptableProject:
         # This is only invoked when fields are demanded, not for unused references.
         if name not in self._specs and name not in self.units:
             owner = self._active[-1] if self._active else "script"
-            raise SelectJoinError(f"'{owner}' references unknown unit '{name}'.")
+            raise unknown_unit(owner, name, {*self._specs, *self.units})
         self._evaluate(name)
         return self._analysis[name]["columns"]
 
@@ -294,7 +312,7 @@ class ScriptableProject:
             dependencies = self._validate_query(name, definition.kind, query)
             for dependency in sorted(dependencies):
                 if dependency not in self._specs and dependency not in self.units:
-                    raise SelectJoinError(f"'{name}' references unknown unit '{dependency}'.")
+                    raise unknown_unit(name, dependency, {*self._specs, *self.units} - {name})
                 self._evaluate(dependency)
             self.units[name] = Unit(
                 name,
@@ -320,14 +338,18 @@ class ScriptableProject:
             )
             self._analysis = analyze(self, names=[name], previous=self._analysis)
         except Exception as error:
-            location = spec.path.relative_to(self.root)
+            if isinstance(error, SelectJoinError) and error.located:
+                raise  # raised for this unit or one upstream; it already says where
+            file, line = spec.path.relative_to(self.root), None
             trace = error.__traceback__
             while trace:
                 path = Path(trace.tb_frame.f_code.co_filename).resolve()
                 if path.is_relative_to(self.root) and "src/selectjoin" not in str(path):
-                    location = f"{path.relative_to(self.root)}:{trace.tb_lineno}"
+                    file, line = path.relative_to(self.root), trace.tb_lineno
                 trace = trace.tb_next
-            raise SelectJoinError(f"{location}: {error}") from error
+            raise SelectJoinError.at(
+                str(error), file=file, line=line, suggestion=getattr(error, "suggestion", None)
+            ) from error
         finally:
             self._active.pop()
 
