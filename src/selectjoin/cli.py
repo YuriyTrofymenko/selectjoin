@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -11,14 +12,75 @@ from .api import SelectJoinError
 from .project import Project
 from .starter import init_project
 
+# Commands in the order someone meets them, for `selectjoin --help`.
+GROUPS = (
+    ("Start", ("init", "new")),
+    ("Check", ("check", "diff", "contract")),
+    ("Compile and export", ("compile", "export", "compile-checks", "watch")),
+    ("Explore", ("list", "layers", "inspect", "deps", "lineage", "serve", "checks")),
+    ("Agents and editors", ("agents", "skills", "types")),
+)
+
 
 def parser() -> argparse.ArgumentParser:
     cli = argparse.ArgumentParser(
         prog="selectjoin", description="Build SQL models in Python. Generate SQL locally."
     )
+    summaries = {}
+
+    def overview():
+        lines = [
+            "usage: selectjoin COMMAND [options]",
+            "",
+            "Write SQL models in Python and compile them to SQL.",
+            "Everything runs locally; nothing connects to a database.",
+            "",
+        ]
+        for title, names in GROUPS:
+            lines.append(f"{title}:")
+            lines += [f"  {name:<16}{summaries[name]}" for name in names]
+            lines.append("")
+        lines += [
+            "Options:",
+            "  -h, --help      Show this message. For one command: selectjoin COMMAND -h",
+            "  --version       Show the installed version",
+            "  --debug         Show Python tracebacks for errors",
+            "",
+            "New here? Run: selectjoin init my_project",
+            "",
+        ]
+        return "\n".join(lines)
+
+    cli.format_help = overview
+
+    def fail(message):
+        # argparse lists every command on one line; a suggestion is more useful.
+        match = re.search(r"invalid choice: '([^']+)'", message)
+        if match:
+            from .api import closest
+
+            suggestion = closest(match.group(1), subparsers.choices)
+            hint = f" Did you mean '{suggestion}'?" if suggestion else ""
+            message = (
+                f"Unknown command '{match.group(1)}'.{hint} "
+                "Run 'selectjoin --help' to see all commands."
+            )
+        print(f"Error: {message}", file=sys.stderr)
+        raise SystemExit(2)
+
+    cli.error = fail
     cli.add_argument("--version", action="version", version="selectjoin 0.1.0")
     cli.add_argument("--debug", action="store_true", help="Show Python tracebacks for errors")
-    commands = cli.add_subparsers(dest="command", required=True)
+    subparsers = cli.add_subparsers(dest="command")
+
+    class commands:  # noqa: N801 - keeps the call sites below reading as before
+        choices = subparsers.choices
+
+        @staticmethod
+        def add_parser(name, **options):
+            summaries[name] = options.get("help", "")
+            return subparsers.add_parser(name, description=options.get("help"), **options)
+
     init = commands.add_parser("init", help="Create a runnable example project")
     init.add_argument("path", nargs="?", default=".")
     init.add_argument(
@@ -41,7 +103,7 @@ def parser() -> argparse.ArgumentParser:
     listing = commands.add_parser("list", help="List models and sources")
     listing.add_argument("--json", action="store_true")
     listing.add_argument("--layer", help="Show only models in this layer (or source)")
-    layers = commands.add_parser("layers", help="List configured use cases and model counts")
+    layers = commands.add_parser("layers", help="List layers and how many models each has")
     layers.add_argument("--json", action="store_true")
     new = commands.add_parser("new", help="Create a model file for a layer")
     new.add_argument("name")
@@ -393,10 +455,24 @@ def run(args):
             print(json.dumps(info, indent=2))
         else:
             print(f"{info['name']} · {info['layer'] or info['kind']} · {info['materialization']}")
-            print(f"Grain: {', '.join(info['grain']) or 'not declared'}")
-            print(f"Columns: {info['columns'] or 'unknown; declare a source schema'}")
-            print(f"Direct upstream: {', '.join(info['upstream']) or 'none'}")
-            print(f"Direct downstream: {', '.join(info['downstream']) or 'none'}")
+            if info["description"]:
+                print(info["description"])
+            print(f"File:       {info['path']}")
+            print(f"Grain:      {', '.join(info['grain']) or 'not declared'}")
+            print(f"Upstream:   {', '.join(info['upstream']) or 'none'}")
+            print(f"Downstream: {', '.join(info['downstream']) or 'none'}")
+            print()
+            columns, notes = info["columns"], info["column_descriptions"]
+            if not columns:
+                print("Columns are unknown. Declare a schema on the source this model reads.")
+            else:
+                width = max(len("COLUMN"), *map(len, columns))
+                types = max(len("TYPE"), *map(len, columns.values()))
+                heading = f"{'COLUMN':<{width}}  {'TYPE':<{types}}"
+                print((heading + ("  DESCRIPTION" if notes else "")).rstrip())
+                for column, data_type in columns.items():
+                    row = f"{column:<{width}}  {data_type:<{types}}"
+                    print((row + "  " + notes.get(column, "")).rstrip())
         return
     if args.command == "new":
         name, path = project.new_model(
@@ -540,6 +616,17 @@ def run(args):
             raise SelectJoinError(f"No models in layer '{args.layer}'.")
         if args.local and args.materialize:
             raise SelectJoinError("Choose --local or --materialize.")
+        if args.materialize and (args.all or args.layer):
+            # Sources are existing tables and ephemeral models are only ever inlined,
+            # so neither has an object to create.
+            names = [
+                name
+                for name in names
+                if project.units[name].kind == "model"
+                and project.units[name].materialization != "ephemeral"
+            ]
+            if not names:
+                raise SelectJoinError("No models to materialize: only sources or ephemeral models.")
         compiled = {
             name: project.materialize(name, dialect=args.dialect)
             if args.materialize
@@ -573,7 +660,12 @@ def run(args):
 
 
 def main(argv=None) -> int:
-    args = parser().parse_args(argv)
+    cli = parser()
+    args = cli.parse_args(argv)
+    if args.command is None:
+        # A bare `selectjoin` is a question, not a mistake.
+        print(cli.format_help(), end="")
+        return 0
     try:
         return run(args) or 0
     except (SelectJoinError, OSError) as error:

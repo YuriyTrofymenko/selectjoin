@@ -407,3 +407,66 @@ def test_unknown_names_and_unreadable_files_are_explained(tmp_path, capsys):
     assert "2 problems found." in message
     assert "No module named 'no_such_module'" in message
     assert "stg_orders.py:" in message and "Python syntax error" in message
+
+
+def test_bare_command_and_help_show_grouped_commands(capsys):
+    from selectjoin.cli import GROUPS, parser
+
+    assert main([]) == 0
+    overview = capsys.readouterr().out
+    assert overview.startswith("usage: selectjoin COMMAND [options]")
+    assert "Start:\n  init            Create a runnable example project" in overview
+    assert "New here? Run: selectjoin init my_project" in overview
+    with pytest.raises(SystemExit) as stop:
+        main(["--help"])
+    assert stop.value.code == 0 and capsys.readouterr().out == overview
+
+    # Every command is listed exactly once, so a new one cannot be left out of the help.
+    grouped = [name for _, names in GROUPS for name in names]
+    registered = parser()._subparsers._group_actions[0].choices
+    assert sorted(grouped) == sorted(registered) and len(grouped) == len(set(grouped))
+
+    with pytest.raises(SystemExit) as stop:
+        main(["chek"])
+    assert stop.value.code == 2
+    assert "Unknown command 'chek'. Did you mean 'check'?" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        main(["compile", "--help"])
+    assert "Compile a model or source into SQL" in capsys.readouterr().out
+
+
+def test_inspect_prints_a_readable_table(tmp_path, capsys):
+    root = init_project(tmp_path / "layers", template="layers")
+    assert main(["inspect", "stg_orders", "--project", str(root)]) == 0
+    output = capsys.readouterr().out
+    assert output.startswith(
+        "stg_orders · staging · view\nFile:       models/staging/stg_orders.py\n"
+    )
+    assert "Upstream:   orders\nDownstream: int_all_orders\n" in output
+    assert "COLUMN           TYPE\norder_id         BIGINT\n" in output
+    assert "{" not in output and "DESCRIPTION" not in output
+
+    mart = root / "models" / "marts" / "mart_customer_revenue.py"
+    _edit(
+        mart,
+        '@model(grain="customer_id")',
+        '@model(grain="customer_id", column_descriptions={"net_revenue": "After discounts."})',
+    )
+    assert main(["inspect", "mart_customer_revenue", "--project", str(root)]) == 0
+    output = capsys.readouterr().out
+    assert "TYPE            DESCRIPTION\n" in output
+    assert "net_revenue               DECIMAL(18, 2)  After discounts.\n" in output
+    assert all(line == line.rstrip() for line in output.splitlines())
+
+
+def test_materialize_all_skips_sources(tmp_path, capsys):
+    root = init_project(tmp_path / "layers", template="layers")
+    output = tmp_path / "target"
+    args = ["compile", "--all", "--materialize", "--project", str(root), "--output", str(output)]
+    assert main(args) == 0
+    written = sorted(path.stem for path in output.glob("*.sql"))
+    assert len(written) == 8 and "orders" not in written
+    assert (output / "mart_customer_revenue.sql").read_text().startswith("CREATE VIEW")
+    # Asking for one source by name is still an error with a reason.
+    assert main(["compile", "orders", "--materialize", "--project", str(root)]) == 1
+    assert "cannot be materialized" in capsys.readouterr().err
