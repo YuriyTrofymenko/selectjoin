@@ -43,6 +43,9 @@ before it does.
 | `selectjoin diff --against REF --json` | Shape changes since a git ref, breaking ones flagged |
 
 Results go to stdout. Human-readable errors go to stderr as one `Error: ...` line.
+Output is styled only in an interactive terminal; when piped or captured it is
+plain text, and `--json` output is never styled. `selectjoin --plain COMMAND`
+forces plain output.
 Exit codes: 0 success, 1 project or usage error, 130 interrupted.
 
 ## Rules

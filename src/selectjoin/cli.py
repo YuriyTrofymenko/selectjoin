@@ -8,6 +8,7 @@ from pathlib import Path
 
 from sqlglot import ErrorLevel, parse_one
 
+from . import terminal as ui
 from .api import SelectJoinError
 from .project import Project
 from .starter import init_project
@@ -44,6 +45,7 @@ def parser() -> argparse.ArgumentParser:
             "Options:",
             "  -h, --help      Show this message. For one command: selectjoin COMMAND -h",
             "  --version       Show the installed version",
+            "  --plain         Never style output, even in a terminal",
             "  --debug         Show Python tracebacks for errors",
             "",
             "New here? Run: selectjoin init my_project",
@@ -52,6 +54,7 @@ def parser() -> argparse.ArgumentParser:
         return "\n".join(lines)
 
     cli.format_help = overview
+    cli.print_help = lambda file=None: ui.overview(overview(), GROUPS, summaries)
 
     def fail(message):
         # argparse lists every command on one line; a suggestion is more useful.
@@ -65,12 +68,13 @@ def parser() -> argparse.ArgumentParser:
                 f"Unknown command '{match.group(1)}'.{hint} "
                 "Run 'selectjoin --help' to see all commands."
             )
-        print(f"Error: {message}", file=sys.stderr)
+        ui.error(message)
         raise SystemExit(2)
 
     cli.error = fail
     cli.add_argument("--version", action="version", version="selectjoin 0.1.0")
     cli.add_argument("--debug", action="store_true", help="Show Python tracebacks for errors")
+    cli.add_argument("--plain", action="store_true", help="Never style output")
     subparsers = cli.add_subparsers(dest="command")
 
     class commands:  # noqa: N801 - keeps the call sites below reading as before
@@ -282,12 +286,10 @@ def run(args):
             "shop": "customer_revenue",
             "incremental": "stg_events",
         }[args.template]
-        print(f"Created project: {args.path}")
-        print("Next:")
-        if args.path != ".":
-            print(f"  cd {args.path}")
-        print("  selectjoin check")
-        print(f"  selectjoin compile {example}")
+        commands = [*([f"cd {args.path}"] if args.path != "." else []), "selectjoin check"]
+        commands.append(f"selectjoin compile {example}")
+        title = f"Created project: {args.path}"
+        ui.steps([title, "Next:", *[f"  {command}" for command in commands]], title, commands)
         return
     if args.command in ("compile", "compile-checks"):
         if sum(map(bool, (args.name, args.all, args.layer))) != 1:
@@ -308,14 +310,18 @@ def run(args):
         if args.json:
             print(json.dumps(rows, indent=2))
         else:
-            for row in rows:
-                print(f"{row['name']}\n  {row['description']}")
+            ui.table(
+                ("Skill", "When an agent uses it"),
+                [(row["name"], row["description"]) for row in rows],
+                [f"{row['name']}\n  {row['description']}" for row in rows],
+                styles=("cyan",),
+            )
         return
     if args.command == "agents":
         from .agents import GUIDE
 
         if not args.write:
-            print(GUIDE, end="")
+            ui.markdown(GUIDE)
             return
         target = Path(root) / "AGENTS.md"
         if target.exists() and not args.force:
@@ -338,7 +344,8 @@ def run(args):
         )
         for path in written:
             print(f"Wrote {path}", file=sys.stderr)
-        print(f"Exported an Airflow DAG with {len(written) - 1} tasks to {args.output}")
+        summary = f"Exported an Airflow DAG with {len(written) - 1} tasks to {args.output}"
+        ui.success(summary, summary)
         return
     if args.command == "export" and args.format == "lookml":
         from .lookml_export import write_lookml
@@ -354,7 +361,8 @@ def run(args):
         )
         for path in written:
             print(f"Wrote {path}", file=sys.stderr)
-        print(f"Exported {len(written)} LookML views to {args.output}")
+        summary = f"Exported {len(written)} LookML views to {args.output}"
+        ui.success(summary, summary)
         return
     if args.command == "export":
         from .dbt_export import write_dbt
@@ -368,7 +376,8 @@ def run(args):
         )
         for path in written:
             print(f"Wrote {path}", file=sys.stderr)
-        print(f"Exported {len(written)} files to {args.output}")
+        summary = f"Exported {len(written)} files to {args.output}"
+        ui.success(summary, summary)
         return
     if args.command == "watch":
         from .development import watch
@@ -410,14 +419,22 @@ def run(args):
             result = {"against": args.against, "breaking": breaking, "changes": changes}
             print(json.dumps(result, indent=2))
         elif not changes:
-            print(f"No changes to any unit's shape since {args.against}.")
+            message = f"No changes to any unit's shape since {args.against}."
+            ui.success(message, message)
         else:
+            from rich.text import Text
+
             other = len(changes) - breaking
-            print(f"Since {args.against}: {breaking} breaking, {other} other.")
+            summary = f"Since {args.against}: {breaking} breaking, {other} other."
             width = max(len(change["unit"]) for change in changes)
+            plain = [summary]
+            rows = []
             for change in changes:
                 label = "BREAKING" if change["breaking"] else "ok"
-                print(f"{label:<9} {change['unit']:<{width}}  {change['detail']}")
+                plain.append(f"{label:<9} {change['unit']:<{width}}  {change['detail']}")
+                style = "bold red" if change["breaking"] else "green"
+                rows.append((Text(label, style=style), change["unit"], change["detail"]))
+            ui.table(("", "Model", "Change"), rows, plain, styles=(None, "cyan"), title=summary)
         return 1 if breaking else 0
     if args.command == "types":
         from .development import editor_types
@@ -454,25 +471,36 @@ def run(args):
         if args.json:
             print(json.dumps(info, indent=2))
         else:
-            print(f"{info['name']} · {info['layer'] or info['kind']} · {info['materialization']}")
+            head = f"{info['name']} · {info['layer'] or info['kind']} · {info['materialization']}"
+            facts = [
+                ("File", info["path"]),
+                ("Grain", ", ".join(info["grain"]) or "not declared"),
+                ("Upstream", ", ".join(info["upstream"]) or "none"),
+                ("Downstream", ", ".join(info["downstream"]) or "none"),
+            ]
+            ui.line(head, f"[bold]{info['name']}[/] [dim]· {head.split(' · ', 1)[1]}[/]")
             if info["description"]:
-                print(info["description"])
-            print(f"File:       {info['path']}")
-            print(f"Grain:      {', '.join(info['grain']) or 'not declared'}")
-            print(f"Upstream:   {', '.join(info['upstream']) or 'none'}")
-            print(f"Downstream: {', '.join(info['downstream']) or 'none'}")
-            print()
+                ui.note(info["description"])
+            for label, value in facts:
+                ui.line(f"{label + ':':<11} {value}", f"[dim]{label + ':':<11}[/] {value}")
+            ui.line("", "")
             columns, notes = info["columns"], info["column_descriptions"]
             if not columns:
-                print("Columns are unknown. Declare a schema on the source this model reads.")
+                ui.note("Columns are unknown. Declare a schema on the source this model reads.")
             else:
                 width = max(len("COLUMN"), *map(len, columns))
                 types = max(len("TYPE"), *map(len, columns.values()))
                 heading = f"{'COLUMN':<{width}}  {'TYPE':<{types}}"
-                print((heading + ("  DESCRIPTION" if notes else "")).rstrip())
+                plain = [(heading + ("  DESCRIPTION" if notes else "")).rstrip()]
                 for column, data_type in columns.items():
                     row = f"{column:<{width}}  {data_type:<{types}}"
-                    print((row + "  " + notes.get(column, "")).rstrip())
+                    plain.append((row + "  " + notes.get(column, "")).rstrip())
+                headers = ("Column", "Type", *(("Description",) if notes else ()))
+                rows = [
+                    (column, data_type, *((notes.get(column, ""),) if notes else ()))
+                    for column, data_type in columns.items()
+                ]
+                ui.table(headers, rows, plain, styles=("cyan", "dim"))
         return
     if args.command == "new":
         name, path = project.new_model(
@@ -482,8 +510,9 @@ def run(args):
             shown = path.relative_to(Path.cwd())
         except ValueError:
             shown = path
-        print(f"Created {name}: {shown}")
-        print(f"Edit the file, then run: selectjoin compile {name}")
+        title = f"Created {name}: {shown}"
+        command = f"selectjoin compile {name}"
+        ui.steps([title, f"Edit the file, then run: {command}"], title, [command])
         return
     if args.command == "layers":
         rows = [
@@ -499,11 +528,17 @@ def run(args):
         if args.json:
             print(json.dumps(rows, indent=2))
         else:
-            print(f"{'LAYER':<12} {'PREFIX':<9} {'MODELS':<7} USE CASE")
-            for row in rows:
-                print(
-                    f"{row['name']:<12} {row['prefix']:<9} {row['models']:<7} {row['description']}"
-                )
+            plain = [f"{'LAYER':<12} {'PREFIX':<9} {'MODELS':<7} USE CASE"]
+            plain += [
+                f"{row['name']:<12} {row['prefix']:<9} {row['models']:<7} {row['description']}"
+                for row in rows
+            ]
+            ui.table(
+                ("Layer", "Prefix", "Models", "Use case"),
+                [(row["name"], row["prefix"], row["models"], row["description"]) for row in rows],
+                plain,
+                styles=("cyan", "dim"),
+            )
         return
     if args.command in ("checks", "compile-checks"):
         checks = project.checks(layer=args.layer)
@@ -520,9 +555,17 @@ def run(args):
             if args.json:
                 print(json.dumps(rows, indent=2))
             else:
-                print(f"{'CHECK':<42} {'LAYER':<12} RULE")
-                for row in rows:
-                    print(f"{row['name']:<42} {row['layer'] or '-':<12} {row['description']}")
+                plain = [f"{'CHECK':<42} {'LAYER':<12} RULE"]
+                plain += [
+                    f"{row['name']:<42} {row['layer'] or '-':<12} {row['description']}"
+                    for row in rows
+                ]
+                ui.table(
+                    ("Check", "Layer", "Rule"),
+                    [(row["name"], row["layer"] or "-", row["description"]) for row in rows],
+                    plain,
+                    styles=("cyan", "dim"),
+                )
             return
         if args.name:
             checks = [check for check in checks if check.name == args.name]
@@ -543,9 +586,7 @@ def run(args):
             _write_sql(outputs, force=args.force)
         else:
             for name, sql in compiled.items():
-                if args.all or args.layer:
-                    print(f"-- {name}")
-                print(sql, end="")
+                ui.sql(sql, name if args.all or args.layer else None)
         return
     if args.command == "list":
         names = project.in_layer(args.layer) if args.layer else project.order()
@@ -563,12 +604,26 @@ def run(args):
         if args.json:
             print(json.dumps(rows, indent=2))
         else:
-            print(f"{'LAYER':<12} {'NAME':<32} {'GRAIN':<20} DIRECT UPSTREAM")
-            for row in rows:
-                print(
-                    f"{row['layer'] or '-':<12} {row['name']:<32} "
-                    f"{', '.join(row['grain']) or '-':<20} {', '.join(row['dependencies']) or '-'}"
-                )
+            plain = [f"{'LAYER':<12} {'NAME':<32} {'GRAIN':<20} DIRECT UPSTREAM"]
+            plain += [
+                f"{row['layer'] or '-':<12} {row['name']:<32} "
+                f"{', '.join(row['grain']) or '-':<20} {', '.join(row['dependencies']) or '-'}"
+                for row in rows
+            ]
+            ui.table(
+                ("Layer", "Name", "Grain", "Direct upstream"),
+                [
+                    (
+                        row["layer"] or "-",
+                        row["name"],
+                        ", ".join(row["grain"]) or "-",
+                        ", ".join(row["dependencies"]) or "-",
+                    )
+                    for row in rows
+                ],
+                plain,
+                styles=("dim", "cyan"),
+            )
     elif args.command == "check":
         for name in project.order():
             project.compile(name)
@@ -584,9 +639,10 @@ def run(args):
             }
             print(json.dumps(result, indent=2))
             return
-        print(f"OK: {len(project.units)} sources/models validated ({project.dialect}).")
+        validated = f"{len(project.units)} sources/models validated ({project.dialect})."
+        ui.success(f"OK: {validated}", validated)
         if checks:
-            print(f"{len(checks)} data check queries compiled; no queries executed.")
+            ui.note(f"{len(checks)} data check queries compiled; no queries executed.")
     elif args.command == "deps":
         directions = [
             direction
@@ -601,11 +657,14 @@ def run(args):
             print(json.dumps({"name": args.name, **result}, indent=2))
         else:
             for direction, names in result.items():
-                print(f"{direction} of {args.name} ({'direct' if args.direct else 'transitive'}):")
+                reach = "direct" if args.direct else "transitive"
+                heading = f"{direction} of {args.name} ({reach}):"
+                ui.line(heading, f"[bold]{direction}[/] of [cyan]{args.name}[/] [dim]({reach})[/]")
                 for name in names:
-                    print(f"  {project.units[name].kind:<8} {name}")
+                    kind = project.units[name].kind
+                    ui.line(f"  {kind:<8} {name}", f"  [dim]{kind:<8}[/] {name}")
                 if not names:
-                    print("  (none)")
+                    ui.note("  (none)")
     elif args.command == "compile":
         names = (
             project.in_layer(args.layer)
@@ -654,17 +713,16 @@ def run(args):
             _write_sql(outputs, force=args.force)
         else:
             for name, sql in compiled.items():
-                if args.all or args.layer:
-                    print(f"-- {name}")
-                print(sql, end="")
+                ui.sql(sql, name if args.all or args.layer else None)
 
 
 def main(argv=None) -> int:
     cli = parser()
     args = cli.parse_args(argv)
+    ui.PLAIN = args.plain
     if args.command is None:
         # A bare `selectjoin` is a question, not a mistake.
-        print(cli.format_help(), end="")
+        cli.print_help()
         return 0
     try:
         return run(args) or 0
@@ -682,7 +740,7 @@ def main(argv=None) -> int:
             }
             print(json.dumps(report, indent=2))
             return 1
-        print(f"Error: {error}", file=sys.stderr)
+        ui.error(error)
         return 1
     except KeyboardInterrupt:
         return 130

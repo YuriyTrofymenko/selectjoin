@@ -39,6 +39,14 @@ Add a model on top with
 are `--template layers`, `--template shop`, and `--template incremental`. Every
 starter also has a `build.py` that compiles all models from a script.
 
+## Terminal output
+
+In a terminal the CLI uses [Rich](https://rich.readthedocs.io): tables for `list`,
+`layers`, and `inspect`, highlighted SQL from `compile`, and errors that show the
+file, the message, and the suggested fix. When output is piped, captured, or run in
+CI it is plain text, exactly as before, and `--json` output is never styled.
+`selectjoin --plain COMMAND` forces plain output in a terminal.
+
 ## The recommended style
 
 Every example and starter is written the same way:
