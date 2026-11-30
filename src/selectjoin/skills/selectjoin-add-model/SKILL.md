@@ -6,7 +6,7 @@ description: Add a new model to a SelectJoin project. Use when asked to create a
 # Add a model
 
 SelectJoin compiles Python model files into SQL. It never connects to a database,
-so every command here is safe to run.
+so no command here needs credentials. Commands do import the project's Python files.
 
 1. Find the model to build on and the layer the new one belongs to:
 

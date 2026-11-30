@@ -53,6 +53,9 @@ def load_layers(config: dict) -> dict[str, Layer]:
             raise SelectJoinError(f"Layer '{name}' needs an identifier prefix or an empty prefix.")
         if not isinstance(layer.description, str):
             raise SelectJoinError(f"Layer '{name}' description must be text.")
+        if len(layer.description.splitlines()) > 1:
+            # 'selectjoin new' writes it as a one-line comment in the new model file.
+            raise SelectJoinError(f"Layer '{name}' description must be a single line.")
         layers[name] = layer
     paths = [layer.path for layer in layers.values()]
     if len(paths) != len(set(paths)):

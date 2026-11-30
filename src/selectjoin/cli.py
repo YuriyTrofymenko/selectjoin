@@ -300,7 +300,8 @@ def run(args):
         from .agents import skills, write_skills
 
         if args.write:
-            if args.dir.is_absolute():
+            target = (Path(root) / args.dir).resolve()
+            if args.dir.is_absolute() or not target.is_relative_to(Path(root).resolve()):
                 raise SelectJoinError("--dir must be a folder inside the project.")
             written = write_skills(Path(root) / args.dir, force=args.force)
             for path in written:

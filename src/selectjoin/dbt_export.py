@@ -1,6 +1,7 @@
 """Write a project as dbt models. dbt then owns execution and the DAG."""
 
 import json
+import re
 from pathlib import Path
 
 from sqlglot import exp
@@ -20,6 +21,20 @@ def dbt_name(name: str) -> str:
 
 def _jinja(text: str) -> str:
     return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+_TEMPLATE = re.compile(r"\{\{|\{%|\{#")
+
+
+def _plain(text: str, name: str, what: str) -> str:
+    """dbt renders model SQL and descriptions as Jinja, so template syntax must not pass."""
+    found = _TEMPLATE.search(text)
+    if found:
+        raise SelectJoinError(
+            f"Cannot export '{name}' to dbt: its {what} contains '{found.group()}', "
+            "which dbt would run as a template. Remove it from the model."
+        )
+    return text
 
 
 def _model_sql(project, name, dialect):
@@ -68,6 +83,7 @@ def _model_sql(project, name, dialect):
         sql = cte_query(query).sql(dialect=dialect, pretty=True, unsupported_level=ErrorLevel.RAISE)
     except Exception as error:
         raise SelectJoinError(f"Cannot export '{name}': {error}") from error
+    _plain(sql, name, "SQL")
     for token, jinja in replacements.items():
         sql = sql.replace(token, jinja)
     return sql, sources
@@ -93,14 +109,17 @@ def _models_yml(project, names):
         unit = project.units[name]
         lines.append(f"  - name: {dbt_name(name)}")
         if unit.description:
-            lines.append(f"    description: {_yaml(unit.description)}")
+            lines.append(
+                f"    description: {_yaml(_plain(unit.description, name, 'description'))}"
+            )
         if unit.columns:
             lines.append("    columns:")
         for column, data_type in (unit.columns or {}).items():
             lines.append(f"      - name: {_yaml(column)}")
             lines.append(f"        data_type: {_yaml(data_type)}")
             if column in (unit.column_descriptions or {}):
-                lines.append(f"        description: {_yaml(unit.column_descriptions[column])}")
+                text = _plain(unit.column_descriptions[column], name, "column description")
+                lines.append(f"        description: {_yaml(text)}")
             if column in unit.grain:
                 # A composite grain is unique only as a combination, which needs a dbt package.
                 tests = ["unique", "not_null"] if len(unit.grain) == 1 else ["not_null"]

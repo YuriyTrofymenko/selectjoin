@@ -106,6 +106,13 @@ def _view(project, name, dialect, schema):
         lines += ["", "  dimension: primary_key {", "    primary_key: yes", "    hidden: yes"]
         lines += [f"    sql: {sql} ;;", "  }"]
     lines += ["", "  measure: count {", "    type: count", "  }", "}"]
+    for line in lines:
+        # ';;' ends a LookML sql block, so a name containing it would cut the block short.
+        if line.lstrip().startswith("sql") and line.count(";;") > 1:
+            raise SelectJoinError(
+                f"Cannot export '{name}' to LookML: a table or column name contains ';;', "
+                "which ends a LookML sql block. Rename it."
+            )
     return "\n".join(lines) + "\n"
 
 

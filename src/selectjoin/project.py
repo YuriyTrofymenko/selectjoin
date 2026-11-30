@@ -521,7 +521,7 @@ class Project(ScriptableProject):
             f"from selectjoin import model, {factory}, select\n\n\n"
             f"{decorator}\n"
             "def build():\n"
-            f"    # {settings.description}\n"
+            f"    # {' '.join(settings.description.split())}\n"
             f"    inputs = {factory}({json.dumps(upstream)})\n"
             f"    return select(\n{outputs}    ).from_(inputs)\n"
         )

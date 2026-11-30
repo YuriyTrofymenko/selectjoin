@@ -10,7 +10,8 @@ GUIDE = """\
 # Working in this SelectJoin project
 
 SelectJoin compiles Python model files into SQL. It never connects to a database
-and never runs SQL, so every command below is safe to run and needs no credentials.
+and never runs SQL, so no command below needs credentials. Every command does import
+this project's Python files, so treat a project you did not write like any other code.
 
 ## The loop
 

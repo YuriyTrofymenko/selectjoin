@@ -17,9 +17,10 @@ columns use `rows.c.amount` or `fn.col("amount")`. See the
 
 ## Start with one staging model
 
-Requires Python 3.11 or newer and SelectJoin installed:
+Requires Python 3.11.4 or newer:
 
 ```sh
+python -m pip install "git+https://github.com/YuriyTrofymenko/selectjoin.git"
 selectjoin init my_project
 cd my_project
 selectjoin check
@@ -588,6 +589,13 @@ python -m build
 
 Use `selectjoin --debug check` for a traceback. `python -m selectjoin` is also
 supported. The starter is bundled in the wheel; building does not publish it.
+
+## Security
+
+SelectJoin never connects to a database and reads no credentials. Loading a project
+imports its Python files, as running any Python project does, so only run it on
+projects you trust. `selectjoin serve` listens on `127.0.0.1` only. To report a
+vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 

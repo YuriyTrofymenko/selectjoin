@@ -9,8 +9,24 @@ description = "Compose SQL models in Python and compile their dependency graph l
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.11"
+requires-python = ">=3.11.4"
+authors = [{ name = "Yuriy Trofymenko" }]
+keywords = ["sql", "data modeling", "analytics engineering", "dbt", "lineage", "sqlglot"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Database",
+    "Topic :: Software Development :: Code Generators",
+    "Typing :: Typed",
+]
 dependencies = ["sqlglot>=30.22,<31", "rich>=13,<16"]
+
+[project.urls]
+Repository = "https://github.com/YuriyTrofymenko/selectjoin"
+Issues = "https://github.com/YuriyTrofymenko/selectjoin/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "ruff>=0.9,<1", "build>=1,<2"]

@@ -20,6 +20,12 @@ def create_server(root, *, port=8765, as_of=None, full_refresh=False):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             nonlocal cached, signature
+            # Only answer requests addressed to this machine. A page on another site that
+            # points its hostname at 127.0.0.1 would otherwise be able to read the project.
+            host = self.headers.get("Host", "").rsplit(":", 1)[0]
+            if host not in ("127.0.0.1", "localhost"):
+                self._send(403, b'{"error":"Forbidden"}', "application/json")
+                return
             url = urlparse(self.path)
             params = parse_qs(url.query)
             if url.path == "/":
