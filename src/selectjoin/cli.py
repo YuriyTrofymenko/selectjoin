@@ -19,6 +19,7 @@ GROUPS = (
     ("Check", ("check", "diff", "contract")),
     ("Compile and export", ("compile", "export", "compile-checks", "watch")),
     ("Explore", ("list", "layers", "inspect", "deps", "lineage", "serve", "checks")),
+    ("Your scripts", ("scripts", "run")),
     ("Agents and editors", ("agents", "skills", "types")),
 )
 
@@ -215,6 +216,25 @@ def parser() -> argparse.ArgumentParser:
     )
     compile_checks.add_argument("--force", action="store_true")
 
+    scripts = commands.add_parser("scripts", help="List the project's scripts, or create one")
+    scripts.add_argument("--new", metavar="NAME", help="Create scripts/NAME.py to start from")
+    scripts.add_argument("--force", action="store_true", help="Replace an existing script")
+    scripts.add_argument("--json", action="store_true")
+    scripts.add_argument(
+        "--project", type=Path, help="Project directory (default: discover above cwd)"
+    )
+    run_ = commands.add_parser(
+        "run",
+        help="Run a script from scripts/ against the project",
+        usage="selectjoin run [--project DIR] NAME [script options]",
+    )
+    run_.add_argument("name", help="Script name, as listed by 'selectjoin scripts'")
+    run_.add_argument(
+        "options",
+        nargs=argparse.REMAINDER,
+        help="Options for the script; 'selectjoin run NAME --help' lists them",
+    )
+
     deps = commands.add_parser("deps", help="List upstream and downstream dependencies")
     deps.add_argument("name")
     deps.add_argument("--upstream", action="store_true")
@@ -230,6 +250,7 @@ def parser() -> argparse.ArgumentParser:
         contract,
         compile_,
         deps,
+        run_,
         checks,
         compile_checks,
         inspect_,
@@ -394,7 +415,71 @@ def run(args):
             full_refresh=args.full_refresh,
         )
         return
+    if args.command == "scripts":
+        from . import scripts as project_scripts
+
+        if args.new:
+            path = project_scripts.create(root, args.new, force=args.force)
+            print(f"Wrote {path}")
+            ui.note(f"Run it with: selectjoin run {args.new}")
+            return
+        found = project_scripts.scripts(root)
+        if args.json:
+            rows = [
+                {
+                    "name": script.name,
+                    "file": str(script.path),
+                    "description": script.description,
+                    "usage": script.usage(),
+                    "parameters": [
+                        {
+                            "name": item.name,
+                            "option": item.flag,
+                            "type": item.annotation or None,
+                            "default": item.default,
+                            "required": item.required,
+                        }
+                        for item in script.parameters
+                    ],
+                }
+                for script in found
+            ]
+            print(json.dumps(rows, indent=2))
+            return
+        if not found:
+            print("No scripts yet. Create one with: selectjoin scripts --new NAME")
+            return
+        options = {
+            script.name: " ".join(item.flag for item in script.parameters) or "-"
+            for script in found
+        }
+        plain = [f"{'SCRIPT':<28} {'OPTIONS':<28} DESCRIPTION"]
+        plain += [
+            f"{script.name:<28} {options[script.name]:<28} "
+            f"{script.description if script.runnable else '(no run function)'}"
+            for script in found
+        ]
+        ui.table(
+            ("Script", "Options", "Description"),
+            [
+                (
+                    script.name,
+                    options[script.name],
+                    script.description if script.runnable else "(no run function)",
+                )
+                for script in found
+            ],
+            plain,
+            styles=("cyan", "dim"),
+        )
+        return
     project = Project.load(root, as_of=args.as_of, full_refresh=args.full_refresh)
+    if args.command == "run":
+        from . import scripts as project_scripts
+
+        result = project_scripts.run(project, args.name, args.options)
+        # A script may return an exit code; anything else counts as success.
+        return result if isinstance(result, int) and not isinstance(result, bool) else 0
     if args.command == "contract":
         from .diffing import contract
 

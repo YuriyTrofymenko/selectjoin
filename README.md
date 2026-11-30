@@ -300,6 +300,41 @@ Query or native SELECT that returns failure rows. Use `Context(...).ref()` for i
 model references, as in model builders; raw tables and write queries are rejected.
 Reusable check factories can live in `components/` and be imported from `checks.py`.
 
+## Keep project scripts in one place
+
+Anything that works with the whole project (an audit, a report, a custom export, a
+bulk operation) goes in `scripts/`. A script is a Python file with a `run(project, ...)`
+function. What it does is up to you.
+
+```python
+# scripts/data_dictionary.py
+"""Write a Markdown data dictionary: every model, its grain, and its columns."""
+
+
+def run(project, layer: str = "", output: str = "target/data_dictionary.md"):
+    models = project.models(layer=layer or None)
+    ...
+```
+
+```sh
+selectjoin scripts                          # list scripts, their options and descriptions
+selectjoin scripts --new audits.nulls       # create scripts/audits/nulls.py to start from
+selectjoin run data_dictionary --layer marts --project examples/layers
+selectjoin run data_dictionary --help       # the options this script takes
+```
+
+SelectJoin loads and validates the project, then calls `run` with it. The parameters
+after `project` become command-line options: `limit: int = 20` is `--limit 20`, a `bool`
+is `--dry-run` / `--no-dry-run`, `list[str]` takes several values, and a parameter
+without a default is required. A script that accepts `**options` receives any other
+`--name value` pairs as text. Folders group scripts (`audits/nulls.py` is `audits.nulls`),
+files starting with `_` are skipped, and scripts can import the project's components
+(`from ..components.orders import clean_orders`). If `run` returns an integer it becomes
+the exit code. `selectjoin scripts` reads the files without running them.
+
+Scripts use the project; they do not add models to it. Layer-wide checks still live in
+`checks.py`.
+
 ## Add a future use case
 
 Add or override a category in `selectjoin.toml`:

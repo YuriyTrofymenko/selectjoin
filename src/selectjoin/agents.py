@@ -36,6 +36,7 @@ before it does.
 | --- | --- |
 | `selectjoin list [--layer LAYER] --json` | Units with kind, layer, grain, dependencies |
 | `selectjoin layers --json` | Layers with folder, prefix, and model count |
+| `selectjoin scripts --json` | Project scripts with their options and descriptions |
 | `selectjoin inspect NAME --json` | Columns, types, grain, neighbors, SQL |
 | `selectjoin deps NAME [--upstream] [--downstream] [--direct] --json` | Dependency names |
 | `selectjoin lineage [NAME] [--column COLUMN]` | Model and column lineage (always JSON) |
@@ -54,6 +55,10 @@ Exit codes: 0 success, 1 project or usage error, 130 interrupted.
 - `sources/` declares physical tables. `models/` holds one model per file.
   `components/` holds shared Python. `checks.py` defines data checks.
   `selectjoin.toml` holds the dialect and layers.
+- `scripts/` holds the project's own scripts, each with `run(project, ...)`.
+  `selectjoin run NAME [--option value]` runs one. A script can do anything
+  Python can, so read it before running it. Put new project-wide code there,
+  not in loose files.
 - Reference upstream units by name through `ref` or `source`. Physical table
   names belong in `sources/` only.
 - Before changing or removing a model's columns, run

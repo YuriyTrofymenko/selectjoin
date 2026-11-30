@@ -52,6 +52,13 @@ a fixed sequence: any model can reuse any upstream source or model without a cyc
 No project configuration, per-model files, template registry, or inheritance is
 required. The [scripted example](../examples/scripted/README.md) is runnable offline.
 
+## Scripts inside a file-based project
+
+A project with model files keeps its own scripts in `scripts/`. Each file defines
+`run(project, ...)`; `selectjoin run NAME` loads the project and calls it, and the other
+parameters become command-line options. `selectjoin scripts` lists them. See
+[Keep project scripts in one place](../README.md#keep-project-scripts-in-one-place).
+
 ## Declare inputs without a snapshot
 
 ```python
