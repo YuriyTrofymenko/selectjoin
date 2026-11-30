@@ -23,6 +23,7 @@ from pathlib import Path
 from .api import SelectJoinError, closest
 
 FOLDER = "scripts"
+CHECKS = "checks"
 _PART = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
 TEMPLATE = '''"""Describe what this script does in one line."""
@@ -58,6 +59,14 @@ class Script:
     description: str
     parameters: tuple[Parameter, ...]
     runnable: bool
+    checks: bool = False
+
+    @property
+    def summary(self) -> str:
+        """The description shown in a listing."""
+        if self.checks:
+            return "Data checks, not a script. List them with: selectjoin checks"
+        return self.description if self.runnable else "(no run function)"
 
     def usage(self) -> str:
         options = [
@@ -102,6 +111,11 @@ def _describe(name: str, file: Path, root: Path) -> Script:
     )
     text = ast.get_docstring(tree) or (function and ast.get_docstring(function)) or ""
     description = text.strip().splitlines()[0] if text.strip() else ""
+    # scripts/checks.py holds the project's data checks. SelectJoin collects those through
+    # its build(project) function; it is not something to run.
+    checks = name == CHECKS and function is None and any(
+        isinstance(node, ast.FunctionDef) and node.name == "build" for node in tree.body
+    )
     parameters = []
     if function:
         positional = function.args.args[1:]
@@ -119,7 +133,7 @@ def _describe(name: str, file: Path, root: Path) -> Script:
                     ast.unparse(default) if default is not None else None,
                 )
             )
-    return Script(name, shown, description, tuple(parameters), function is not None)
+    return Script(name, shown, description, tuple(parameters), function is not None, checks)
 
 
 def scripts(root: Path) -> list[Script]:
@@ -257,6 +271,11 @@ def run(project, name: str, argv=()):
         error.suggestion = suggestion
         raise error
     script = _describe(name, files[name], root)
+    if script.checks:
+        raise SelectJoinError(
+            f"{script.path} defines the project's data checks, which are compiled, not run. "
+            "Use 'selectjoin checks' to list them or 'selectjoin compile-checks' for their SQL."
+        )
     if not script.runnable:
         raise SelectJoinError.at(
             "Define a run(project) function for SelectJoin to call.", file=script.path

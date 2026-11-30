@@ -201,7 +201,7 @@ def parser() -> argparse.ArgumentParser:
     types.add_argument("--output", type=Path, required=True)
     types.add_argument("--force", action="store_true")
 
-    checks = commands.add_parser("checks", help="List data checks defined in checks.py")
+    checks = commands.add_parser("checks", help="List data checks defined in scripts/checks.py")
     checks.add_argument("--layer", help="Show checks for models in this layer")
     checks.add_argument("--json", action="store_true")
     compile_checks = commands.add_parser(
@@ -429,8 +429,9 @@ def run(args):
                 {
                     "name": script.name,
                     "file": str(script.path),
-                    "description": script.description,
-                    "usage": script.usage(),
+                    "description": script.summary,
+                    "kind": "checks" if script.checks else "script",
+                    "usage": "selectjoin checks" if script.checks else script.usage(),
                     "parameters": [
                         {
                             "name": item.name,
@@ -455,19 +456,12 @@ def run(args):
         }
         plain = [f"{'SCRIPT':<28} {'OPTIONS':<28} DESCRIPTION"]
         plain += [
-            f"{script.name:<28} {options[script.name]:<28} "
-            f"{script.description if script.runnable else '(no run function)'}"
-            for script in found
+            f"{script.name:<28} {options[script.name]:<28} {script.summary}" for script in found
         ]
         ui.table(
             ("Script", "Options", "Description"),
             [
-                (
-                    script.name,
-                    options[script.name],
-                    script.description if script.runnable else "(no run function)",
-                )
-                for script in found
+                (script.name, options[script.name], script.summary) for script in found
             ],
             plain,
             styles=("cyan", "dim"),
@@ -657,7 +651,7 @@ def run(args):
             checks = [check for check in checks if check.name == args.name]
         if not checks:
             raise SelectJoinError(
-                "No matching checks. Define checks.py and run 'selectjoin checks'."
+                "No matching checks. Define scripts/checks.py and run 'selectjoin checks'."
             )
         compiled = {
             check.name: project.compile_check(check, dialect=args.dialect) for check in checks

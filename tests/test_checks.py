@@ -79,8 +79,8 @@ def test_custom_checks_use_normal_relative_imports_and_reload(tmp_path):
         "def policy(model):\n"
         '    return freshness(model, column="updated_at", max_age=timedelta(hours=24))\n'
     )
-    (root / "checks.py").write_text(
-        "from .components.policies import policy\n"
+    (root / "scripts" / "checks.py").write_text(
+        "from ..components.policies import policy\n"
         "def build(project):\n"
         '    return [policy(project.unit("stg_orders"))]\n'
     )
@@ -89,7 +89,7 @@ def test_custom_checks_use_normal_relative_imports_and_reload(tmp_path):
     component.write_text(component.read_text().replace("hours=24", "hours=12"))
     assert "43200" in project.compile_check("stg_orders.freshness")
     # A custom failure query follows the same reference validation as models.
-    (root / "checks.py").write_text(
+    (root / "scripts" / "checks.py").write_text(
         "from selectjoin import Check, Context, Query\n"
         "def build(project):\n"
         '    ctx = Context("policy", "model", project.dialect)\n'
@@ -114,7 +114,7 @@ def test_custom_checks_use_normal_relative_imports_and_reload(tmp_path):
 )
 def test_invalid_policies_fail_with_file_context(tmp_path, body, message):
     root = init_project(tmp_path / "project", template="layers")
-    (root / "checks.py").write_text(
+    (root / "scripts" / "checks.py").write_text(
         "from datetime import timedelta\n"
         "from selectjoin import Check, Context, Query, freshness, sql\n"
         "def build(project):\n"

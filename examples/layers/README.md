@@ -63,7 +63,7 @@ Use `orders.c["alias"]` for columns whose names collide with Table methods.
 
 The package also supplies selectjoin.components.latest_per_key.
 
-Layer-wide policies live in `checks.py`. Its `build(project)` function loops over
+Layer-wide policies live in `scripts/checks.py`. Its `build(project)` function loops over
 `project.models(layer="staging")` and yields freshness checks. Change the column,
 threshold, or exceptions in ordinary Python; new models are picked up on reload.
 The example excludes the historical archive from the 24-hour policy.

@@ -84,7 +84,7 @@ from components.staging import trim_lowercase_and_nullify_empty_status
 ```
 
 The loader resolves `components` inside the current project, including imports
-between helper modules and in `checks.py`. It keeps project helpers separate from
+between helper modules and in `scripts/checks.py`. It keeps project helpers separate from
 other projects and global Python modules, and reloads them on each project load.
 Relative imports remain supported. Ordinary import statements are supported;
 `importlib.import_module("components...")` outside the loader follows normal Python

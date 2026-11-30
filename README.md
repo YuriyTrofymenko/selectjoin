@@ -262,7 +262,7 @@ and a separate local playground, see [SQL-like API guide](docs/sql-like-api.md).
 
 ## Apply a policy across a layer
 
-Create `checks.py` in the project root. Select model metadata by layer, then use
+Create `scripts/checks.py`. Select model metadata by layer, then use
 ordinary Python loops, conditions, and imported helpers:
 
 ```python
@@ -298,7 +298,9 @@ generates SQL; `selectjoin check` validates/compiles definitions without testing
 data. For custom rules, yield `Check(name, model_name, query, description)` with a
 Query or native SELECT that returns failure rows. Use `Context(...).ref()` for its
 model references, as in model builders; raw tables and write queries are rejected.
-Reusable check factories can live in `components/` and be imported from `checks.py`.
+Reusable check factories can live in `components/` and be imported from
+`scripts/checks.py`. A `checks.py` in the project root, where checks used to live, still
+works; a project can have one or the other.
 
 ## Keep project scripts in one place
 
@@ -332,8 +334,10 @@ files starting with `_` are skipped, and scripts can import the project's compon
 (`from ..components.orders import clean_orders`). If `run` returns an integer it becomes
 the exit code. `selectjoin scripts` reads the files without running them.
 
-Scripts use the project; they do not add models to it. Layer-wide checks still live in
-`checks.py`.
+Scripts use the project; they do not add models to it. One file in the folder is
+different: `scripts/checks.py` holds the project's data checks. It defines `build(project)`
+and is listed and compiled with `selectjoin checks` and `selectjoin compile-checks`, not
+run.
 
 ## Add a future use case
 
@@ -457,7 +461,7 @@ type = "dbt"
 manifest = "../analytics/target/manifest.json"
 ```
 
-Incremental date windows and `checks.py` are not exported yet.
+Incremental date windows and data checks are not exported yet.
 
 ## Use with Looker
 
@@ -481,7 +485,7 @@ SQL file and reads the tables earlier tasks built:
 selectjoin export airflow --output path/to/dags --schema analytics --schedule "@daily"
 ```
 
-Incremental models rebuild fully in the exported DAG, and `checks.py` is not exported.
+Incremental models rebuild fully in the exported DAG, and data checks are not exported.
 
 ## Use with coding agents
 

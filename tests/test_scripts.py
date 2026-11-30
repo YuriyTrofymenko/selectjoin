@@ -125,3 +125,36 @@ def test_new_script_and_the_starter_example_run(tmp_path, capsys):
     assert main(["run", "--project", str(root), "audits.nulls", "--limit", "1"]) == 0
     # Scripts live beside the project without changing it.
     assert main(["check", "--project", str(root)]) == 0
+
+
+def test_checks_live_in_the_scripts_folder_and_the_old_location_still_works(tmp_path, capsys):
+    root = init_project(tmp_path / "project", template="layers")
+    assert (root / "scripts" / "checks.py").is_file() and not (root / "checks.py").exists()
+    project = Project.load(root)
+    names = [check.name for check in project.checks()]
+    assert "stg_orders.freshness" in names
+
+    # It is listed beside the scripts, marked as checks, and is not something to run.
+    assert main(["scripts", "--json", "--project", str(root)]) == 0
+    rows = {row["name"]: row for row in json.loads(capsys.readouterr().out)}
+    assert rows["checks"]["kind"] == "checks" and rows["checks"]["usage"] == "selectjoin checks"
+    assert rows["data_dictionary"]["kind"] == "script"
+    assert main(["run", "--project", str(root), "checks"]) == 1
+    assert "compiled, not run" in capsys.readouterr().err
+    assert main(["checks", "--project", str(root)]) == 0
+    assert "stg_orders.freshness" in capsys.readouterr().out
+
+    # A project that still keeps checks.py in its root loads the same checks.
+    (root / "scripts" / "checks.py").rename(root / "checks.py")
+    assert [check.name for check in Project.load(root).checks()] == names
+
+    # Both at once is ambiguous.
+    (root / "scripts" / "checks.py").write_text((root / "checks.py").read_text())
+    with pytest.raises(SelectJoinError, match="defined twice"):
+        Project.load(root).checks()
+
+    # Errors name the file the checks came from.
+    (root / "checks.py").unlink()
+    (root / "scripts" / "checks.py").write_text("VALUE = 1\n")
+    with pytest.raises(SelectJoinError, match=r"scripts/checks\.py: Export a build"):
+        Project.load(root).checks()

@@ -424,18 +424,29 @@ class Project(ScriptableProject):
         return [self.units[name] for name in names if self.units[name].kind == "model"]
 
     def checks(self, *, layer: str | None = None) -> list[Check]:
-        """Load optional checks.py with build(project) returning/yielding Check objects."""
+        """Load scripts/checks.py: build(project) returning or yielding Check objects.
+
+        A checks.py in the project root, where checks used to live, still works.
+        """
         self._ensure_validated()
         selected = set(self.in_layer(layer)) if layer else None
-        path = self.root / "checks.py"
-        if not path.exists():
+        current, legacy = self.root / "scripts" / "checks.py", self.root / "checks.py"
+        if current.exists() and legacy.exists():
+            raise SelectJoinError(
+                "Data checks are defined twice: in scripts/checks.py and in checks.py. "
+                "Keep scripts/checks.py and delete the other."
+            )
+        if not current.exists() and not legacy.exists():
             return []
+        label, module_name = (
+            ("scripts/checks.py", "scripts.checks") if current.exists() else ("checks.py", "checks")
+        )
         namespace = "_selectjoin_project_" + sha256(str(self.root).encode()).hexdigest()[:16]
         self._package(namespace, self.root)
         finder = _ProjectFinder(namespace, self.root)
         sys.meta_path.insert(0, finder)
         try:
-            module = importlib.import_module(namespace + ".checks")
+            module = importlib.import_module(namespace + "." + module_name)
             build = getattr(module, "build", None)
             if not callable(build):
                 raise SelectJoinError("Export a build(project) function returning/yielding checks.")
@@ -448,7 +459,7 @@ class Project(ScriptableProject):
                 names.add(check.name)
             return [check for check in checks if selected is None or check.model in selected]
         except Exception as error:
-            raise SelectJoinError(f"checks.py: {error}") from error
+            raise SelectJoinError(f"{label}: {error}") from error
         finally:
             sys.meta_path.remove(finder)
             for module_name in list(sys.modules):
